@@ -31,13 +31,13 @@ fi
 if [ "$os" = "linux" ]; then
 	if hash yum &>/dev/null; then
 		sudo yum install autoconf pkgconfig libtool ninja-build nasm \
-			python3-pip python3-setuptools unzip wget
+			python3-pip python3-setuptools unzip wget gperf
 		python3 -m pip install meson jsonschema jinja2
 	fi
 	if apt-get -v &>/dev/null; then
 		sudo apt-get update
 		sudo apt-get install -y autoconf pkg-config libtool ninja-build nasm \
-			python3-pip python3-setuptools unzip meson python3-jinja2
+			python3-pip python3-setuptools unzip meson python3-jinja2 gperf
 	fi
 elif [ "$os" = "mac" ]; then
 	if ! hash brew 2>/dev/null; then
@@ -46,7 +46,7 @@ elif [ "$os" = "mac" ]; then
 	fi
 	brew install \
 		automake autoconf libtool pkg-config \
-		coreutils gnu-sed wget meson ninja nasm
+		coreutils gnu-sed wget meson ninja nasm gperf
 fi
 
 mkdir -p sdk && cd sdk

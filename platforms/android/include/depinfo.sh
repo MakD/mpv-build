@@ -58,3 +58,6 @@ args_libass="--enable-libunibreak --disable-require-system-font-provider"
 
 # What to append to the component's pkg-config Libs: line after install.
 pc_libs_libplacebo="-lc++"
+
+# Fork addition: fontconfig for libass (see that file).
+. "$( dirname "${BASH_SOURCE[0]}" )/depinfo-fontconfig.sh"

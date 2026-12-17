@@ -1,0 +1,214 @@
+name: Fork android binaries
+
+# Fork-only workflow (not in edde746/mpv-build). It does for the android group
+# what upstream's publish.yml does for every group: when the libmpv-android or
+# mpv-android content key at this commit has no published asset yet, it builds
+# them, uploads them to a per-run release of THIS repository
+# (binaries-<first 12 hex of the commit>), records them in the android section
+# of artifacts.json and commits that with "[skip binaries]".
+#
+# The build itself is upstream's android.yml, called unchanged, so a merge from
+# upstream brings its build changes with it. The apple, linux and windows
+# sections of artifacts.json stay as upstream committed them (they point at
+# upstream's releases); this workflow never builds or records them.
+#
+# Upstream's own workflows (publish.yml, ci.yml, release.yml, libraries.yml,
+# publish-kotlin.yml, publish-gradle-plugin.yml, check_version.yml,
+# debug_windows_cache.yml, test.yml) should be disabled in the fork's Actions
+# tab, not edited, so merges stay clean. See NOTES.md.
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+# Same rule as upstream: never interleave uploads, prunes and manifest commits.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  # keys.py names release download bases after this repository, not upstream's.
+  MPV_BUILD_REPOSITORY_URL: https://github.com/${{ github.repository }}
+
+jobs:
+  plan:
+    name: Plan
+    # The manifest commit below carries the marker, so its own push stops here.
+    if: ${{ !contains(github.event.head_commit.message, '[skip binaries]') }}
+    runs-on: ubuntu-26.04
+    outputs:
+      # ",libmpv-android,mpv-android," style; empty when nothing is stale.
+      stale_android: ${{ steps.stale.outputs.stale_android }}
+      release: ${{ steps.release.outputs.release }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate patch series
+        run: python3 scripts/patches.py check
+
+      - name: Test content keys and patch framework
+        run: |
+          bash scripts/test_keys.sh
+          bash scripts/test_patches.sh
+
+      - name: Name this run's release
+        id: release
+        run: echo "release=binaries-${GITHUB_SHA::12}" >> "$GITHUB_OUTPUT"
+
+      - name: Compute stale android artifacts
+        id: stale
+        shell: bash
+        run: |
+          stale="$(python3 scripts/keys.py stale --platform-group android | paste -sd, -)"
+          if [ -n "${stale}" ]; then
+            echo "stale_android=,${stale}," >> "$GITHUB_OUTPUT"
+            echo "android: rebuilding ${stale}" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "stale_android=" >> "$GITHUB_OUTPUT"
+            echo "android: binaries already published for this tree" >> "$GITHUB_STEP_SUMMARY"
+            python3 scripts/keys.py verify --platform-group android
+          fi
+
+  release:
+    name: Open the run's release
+    needs: plan
+    if: needs.plan.outputs.stale_android != ''
+    permissions:
+      contents: write
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # Only touches prereleases named binaries-<12 hex> in this repository
+      # that no artifacts.json in its history points at.
+      - name: Delete releases no manifest points at
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/keys.py prune-releases
+
+      - name: Open ${{ needs.plan.outputs.release }}
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/keys.py open-release \
+            --release ${{ needs.plan.outputs.release }} --commit "${GITHUB_SHA}"
+
+  build:
+    name: Build android
+    needs: plan
+    if: needs.plan.outputs.stale_android != ''
+    permissions:
+      contents: read
+    # Upstream's build, unchanged. The tarball legs run only when
+    # libmpv-android is stale; otherwise the AAR packs the tarballs
+    # artifacts.json already pins (in this fork's releases).
+    uses: ./.github/workflows/android.yml
+    with:
+      natives: ${{ contains(needs.plan.outputs.stale_android, ',libmpv-android,') }}
+
+  publish:
+    name: Publish android
+    needs: [plan, release, build]
+    if: >-
+      always() && !cancelled() && needs.plan.outputs.stale_android != ''
+      && needs.release.result == 'success' && needs.build.result == 'success'
+    permissions:
+      contents: write
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download android builds
+        uses: actions/download-artifact@v4
+        with:
+          pattern: android-*
+          path: ./dist/partials
+
+      - name: Collect release assets
+        run: |
+          mkdir -p dist/release
+          find dist/partials -type f -exec cp -v {} dist/release/ \;
+
+      - name: Record android in the manifest
+        run: |
+          variants="$(python3 scripts/keys.py variants --platform-group android)"
+          if [ -z "${variants}" ]; then
+            echo "FAIL: no android variants" >&2
+            exit 1
+          fi
+          if [[ "${{ needs.plan.outputs.stale_android }}" == *",libmpv-android,"* ]]; then
+            for variant in ${variants}; do
+              python3 scripts/keys.py record-platform \
+                --platform-group android \
+                --platform "${variant}" \
+                --release-dir dist/release \
+                --release ${{ needs.plan.outputs.release }}
+            done
+          fi
+          python3 scripts/keys.py record-packages \
+            --platform-group android \
+            --release-dir dist/release \
+            --release ${{ needs.plan.outputs.release }}
+
+      - name: Verify manifest matches this commit
+        run: python3 scripts/keys.py verify --platform-group android
+
+      - name: Upload to ${{ needs.plan.outputs.release }}
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/keys.py publish-assets --platform-group android \
+            --release ${{ needs.plan.outputs.release }}
+
+      - name: Check for manifest changes
+        id: changes
+        run: |
+          echo "short_sha=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+          if [ -n "$(git status --porcelain -- artifacts.json)" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # No rebase: if main moved meanwhile, this push is rejected and the
+      # queued run for the newer commit publishes instead (same as upstream).
+      - name: Push binary manifest
+        if: steps.changes.outputs.changed == 'true' && github.ref == 'refs/heads/main'
+        uses: EndBug/add-and-commit@v9
+        with:
+          default_author: github_actions
+          add: artifacts.json
+          message: "chore: android binaries for ${{ steps.changes.outputs.short_sha }} [skip binaries]"
+          push: "origin HEAD:${{ github.ref_name }}"
+
+      - name: List the source commit and assets in the release
+        if: steps.changes.outputs.changed == 'true' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/keys.py release-notes \
+            --release ${{ needs.plan.outputs.release }} --commit "${GITHUB_SHA}"
+
+      # What AFinity's libs.versions.toml needs: the release tag and the AAR key.
+      - name: Summary for apps
+        if: always()
+        run: |
+          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json
+          aar = json.load(open('artifacts.json'))['platforms']['android']['libraries']['mpv-android']
+          base = aar.get('assetBase', '')
+          print('### mpv-android AAR')
+          print(f"- release: `{base.rsplit('/', 1)[-1]}`")
+          print(f"- key (Ivy revision): `{aar['key']}`")
+          print(f"- asset: `{aar['asset']}`")
+          print(f"- sha256: `{aar['checksum']}`")
+          PY

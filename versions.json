@@ -156,7 +156,19 @@
       "commit": "be20036a56b47a8fea5012fc2896beed6481f3ec",
       "provenance": "Font configuration for libass in the windows build. winbuild builds the main tip and applies its own fontconfig-0001/0002 patches with git am; upstream dff5c35 (\"Add portal indexer APIs\", 2026-10-30) changed src/fcdir.c and the patches no longer apply, so every cold windows build failed at fontconfig's patch step. be20036a (\"Fix deprecation warning for XML_GetCurrentLineNumber\", 2026-10-30) is the newest main commit both patches apply to (git apply --check over the 12 newest main commits, resolved 2026-10-31 from a clone of the repository). Drop this pin once winbuild rebases its fontconfig patches onto a newer main.",
       "platforms": [
-        "windows"
+        "windows",
+        "android"
+      ],
+      "overrides": {}
+    },
+    "expat": {
+      "kind": "archive",
+      "version": "2.11.0",
+      "url": "https://github.com/libexpat/libexpat/releases/download/R_2_11_0/expat-2.11.0.tar.xz",
+      "sha256": "61e7614b602201c28a189dafee78f5bceaee192bbde46a930752ff09cf5542fa",
+      "provenance": "Fork addition: fontconfig's XML parser for the android libass. Hashed the complete expat-2.11.0.tar.xz downloaded on 2026-12-17 from the libexpat/libexpat GitHub release R_2_11_0, whose tag dereferences to commit bbdb35e85b68284cb20ad8876c56e9b80175babb (git ls-remote). TODO(provenance): check the release's detached signature (expat-2.11.0.tar.xz.asc) before the next bump.",
+      "platforms": [
+        "android"
       ],
       "overrides": {}
     },

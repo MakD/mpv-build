@@ -1,0 +1,99 @@
+name: Sync upstream
+
+# Fork-only workflow. Merges edde746/mpv-build main into this fork's main,
+# weekly and on demand, then starts fork-android.yml so the merged tree gets
+# its android binaries if its keys moved.
+#
+# artifacts.json is the one file both sides rewrite on every build. A conflict
+# there is resolved by taking upstream's file and putting back this fork's own
+# platforms.android section; fork-android.yml then rebuilds android if the
+# merged sources changed its key. Any other conflict stops the run and lists
+# the files: resolve those by hand (NOTES.md says which ones can conflict).
+on:
+  schedule:
+    - cron: '30 3 * * 1'   # Mondays 03:30 UTC (09:00 in India)
+  workflow_dispatch:
+
+concurrency:
+  group: sync-upstream
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  merge:
+    name: Merge upstream main
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Fetch upstream
+        run: |
+          git remote add upstream https://github.com/edde746/mpv-build.git
+          git fetch --no-tags upstream main
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+
+      - name: Merge
+        id: merge
+        shell: bash
+        run: |
+          if git merge-base --is-ancestor upstream/main HEAD; then
+            echo "already up to date with upstream"
+            echo "merged=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          upstream_sha="$(git rev-parse --short=12 upstream/main)"
+          # Keep this fork's android section before merging.
+          git show HEAD:artifacts.json > /tmp/fork-artifacts.json
+          if ! git merge --no-ff --no-edit -m "Merge upstream ${upstream_sha}" upstream/main; then
+            conflicted="$(git diff --name-only --diff-filter=U)"
+            others="$(printf '%s\n' "${conflicted}" | grep -vx 'artifacts.json' || true)"
+            if [ -n "${others}" ]; then
+              echo "::error::Upstream merge conflicts need a hand merge:"
+              printf '%s\n' "${others}" | sed 's/^/  /'
+              {
+                echo "### Upstream merge needs a hand merge"
+                printf '%s\n' "${others}" | sed 's/^/- /'
+              } >> "$GITHUB_STEP_SUMMARY"
+              git merge --abort
+              exit 1
+            fi
+            git checkout --theirs artifacts.json
+          fi
+          # Whether or not git conflicted, the android section is the fork's.
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          fork = json.loads(Path('/tmp/fork-artifacts.json').read_text(encoding='utf-8'))
+          path = Path('artifacts.json')
+          merged = json.loads(path.read_text(encoding='utf-8'))
+          merged['platforms']['android'] = fork['platforms']['android']
+          # Same serialization as scripts/keys.py save_manifest.
+          path.write_text(json.dumps(merged, indent=2, sort_keys=True) + '\n', encoding='utf-8')
+          PY
+          git add artifacts.json
+          if [ -f .git/MERGE_HEAD ]; then
+            git commit --no-edit
+          elif [ -n "$(git status --porcelain -- artifacts.json)" ]; then
+            git commit -m "Keep the fork's android binaries after merging upstream ${upstream_sha}"
+          fi
+          # The fork's own checks before anything is pushed.
+          python3 scripts/patches.py check
+          bash scripts/test_keys.sh
+          bash scripts/test_patches.sh
+          git push origin HEAD:main
+          echo "merged=true" >> "$GITHUB_OUTPUT"
+          echo "Merged upstream ${upstream_sha}" >> "$GITHUB_STEP_SUMMARY"
+
+      # A push made with GITHUB_TOKEN starts no workflow, so start the build.
+      - name: Start the android build
+        if: steps.merge.outputs.merged == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run fork-android.yml --ref main
