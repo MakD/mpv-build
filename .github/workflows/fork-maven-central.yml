@@ -1,0 +1,200 @@
+name: Fork Maven Central
+
+# Fork-only workflow (not in edde746/mpv-build). After "Fork android binaries"
+# has built a new mpv-android AAR and recorded it in artifacts.json, this
+# republishes that AAR, unchanged, to Maven Central as
+#   io.github.makd:mpv-android:<version>
+# with a sources jar and a POM that point at the exact source (GPL-3.0), signed,
+# through the Central Portal like MakD/libmpv-android. It then tags the source
+# commit maven/v<version>, so the POM's scm tag names a real tree.
+#
+# Version: the build commit's date in UTC, year.month.day (2026.12.17), with
+# .2, .3 ... when a second build lands the same day. A dispatch can set it.
+# An AAR key that a maven/v* tag already names is never published twice.
+#
+# The Gradle project is fork/maven-central (see its README.md). The `release`
+# environment holds the Central and signing secrets; see that README for setup.
+on:
+  workflow_run:
+    workflows: ["Fork android binaries"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to publish (empty: derived from the build commit's date)"
+        required: false
+        default: ""
+      dry_run:
+        description: "Only build and check the publication; publish nothing"
+        type: boolean
+        default: false
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  MPV_BUILD_REPOSITORY_URL: https://github.com/${{ github.repository }}
+
+jobs:
+  plan:
+    name: Plan
+    if: >-
+      github.event_name == 'workflow_dispatch'
+      || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-26.04
+    outputs:
+      publish: ${{ steps.plan.outputs.publish }}
+      version: ${{ steps.plan.outputs.version }}
+      key: ${{ steps.plan.outputs.key }}
+      commit: ${{ steps.plan.outputs.commit }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Decide what to publish
+        id: plan
+        env:
+          VERSION_INPUT: ${{ github.event.inputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          commit=$(git rev-parse HEAD)
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+
+          # The AAR artifacts.json pins must be the build of this very tree.
+          if ! python3 scripts/keys.py verify --platform-group android; then
+            echo "artifacts.json does not match this tree yet (a build is pending); nothing to publish." >> "$GITHUB_STEP_SUMMARY"
+            if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then exit 1; fi
+            echo "publish=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+
+          read -r key base < <(python3 - <<'PY'
+          import json
+          android = json.load(open('artifacts.json'))['platforms']['android']
+          aar = android['libraries']['mpv-android']
+          base = aar.get('assetBase') or android['assetBase']
+          print(aar['key'], base)
+          PY
+          )
+          release=${base##*/}
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+          if [[ "$base" != "$MPV_BUILD_REPOSITORY_URL/releases/download/binaries-"* ]]; then
+            echo "::error::the pinned AAR ($base) is not one of this repository's releases"; exit 1
+          fi
+
+          for t in $(git tag -l 'maven/v*'); do
+            if [[ "$(git tag -l --format='%(contents:subject)' "$t")" == "mpv-android $key" ]]; then
+              echo "AAR $key is already on Maven Central as ${t#maven/v}; nothing to publish." >> "$GITHUB_STEP_SUMMARY"
+              echo "publish=false" >> "$GITHUB_OUTPUT"; exit 0
+            fi
+          done
+
+          if [[ -n "${VERSION_INPUT:-}" ]]; then
+            version="$VERSION_INPUT"
+            if git rev-parse -q --verify "refs/tags/maven/v$version" >/dev/null; then
+              echo "::error::maven/v$version already exists"; exit 1
+            fi
+          else
+            # The release is named after the commit that built the AAR.
+            built=$(git rev-parse --verify "${release#binaries-}^{commit}")
+            base=$(TZ=UTC git log -1 --date=format-local:'%Y %m %d' --format=%cd "$built" \
+              | awk '{ printf "%d.%d.%d", $1, $2, $3 }')
+            version="$base"; n=1
+            while git rev-parse -q --verify "refs/tags/maven/v$version" >/dev/null; do
+              n=$((n + 1)); version="$base.$n"
+            done
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "publish=true" >> "$GITHUB_OUTPUT"
+          echo "Publishing AAR $key as io.github.makd:mpv-android:$version" >> "$GITHUB_STEP_SUMMARY"
+
+  publish:
+    name: Publish to Maven Central
+    needs: plan
+    if: needs.plan.outputs.publish == 'true'
+    runs-on: ubuntu-26.04
+    # Same secret names as MakD/libmpv-android's `release` environment:
+    # OSSRH_USERNAME/OSSRH_PASSWORD (the Central Portal user token) and
+    # SIGNING_KEY/SIGNING_KEY_ID/SIGNING_PASSWORD.
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.commit }}
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Build and stage the publication
+        run: |
+          kotlin/gradlew -p fork/maven-central publishAllPublicationsToStagingRepository \
+            "-PmpvAndroidVersion=${{ needs.plan.outputs.version }}" \
+            "-PsourceCommit=${{ needs.plan.outputs.commit }}" \
+            "-PrepositoryUrl=${MPV_BUILD_REPOSITORY_URL}"
+        env:
+          ORG_GRADLE_PROJECT_signingInMemoryKey: ${{ secrets.SIGNING_KEY }}
+          ORG_GRADLE_PROJECT_signingInMemoryKeyId: ${{ secrets.SIGNING_KEY_ID }}
+          ORG_GRADLE_PROJECT_signingInMemoryKeyPassword: ${{ secrets.SIGNING_PASSWORD }}
+
+      - name: Check the staged files
+        run: |
+          dir=fork/maven-central/build/staging-repo/io/github/makd/mpv-android/${{ needs.plan.outputs.version }}
+          ls -l "$dir"
+          for f in "$dir"/*.aar "$dir"/*.pom "$dir"/*-sources.jar "$dir"/*-javadoc.jar; do
+            test -s "$f"
+            if [[ "${{ github.event.inputs.dry_run }}" != "true" ]]; then test -s "$f.asc"; fi
+          done
+          grep -q '<name>GPL-3.0-only</name>' "$dir"/*.pom
+          grep -q "<tag>maven/v${{ needs.plan.outputs.version }}</tag>" "$dir"/*.pom
+          unzip -l "$dir"/*.aar | grep -q 'assets/licenses/'
+          unzip -l "$dir"/*-sources.jar | grep -q 'SOURCE.md'
+
+      - name: Publish to Maven Central
+        if: github.event.inputs.dry_run != 'true'
+        run: |
+          kotlin/gradlew -p fork/maven-central publishToMavenCentral --no-configuration-cache \
+            "-PmpvAndroidVersion=${{ needs.plan.outputs.version }}" \
+            "-PsourceCommit=${{ needs.plan.outputs.commit }}" \
+            "-PrepositoryUrl=${MPV_BUILD_REPOSITORY_URL}"
+        env:
+          ORG_GRADLE_PROJECT_mavenCentralUsername: ${{ secrets.OSSRH_USERNAME }}
+          ORG_GRADLE_PROJECT_mavenCentralPassword: ${{ secrets.OSSRH_PASSWORD }}
+          ORG_GRADLE_PROJECT_signingInMemoryKey: ${{ secrets.SIGNING_KEY }}
+          ORG_GRADLE_PROJECT_signingInMemoryKeyId: ${{ secrets.SIGNING_KEY_ID }}
+          ORG_GRADLE_PROJECT_signingInMemoryKeyPassword: ${{ secrets.SIGNING_PASSWORD }}
+
+      # The POM's scm tag and SOURCE.md name this tag: the GPL source of the AAR.
+      - name: Tag the source commit
+        if: github.event.inputs.dry_run != 'true'
+        run: |
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            tag -a "maven/v${{ needs.plan.outputs.version }}" -m "mpv-android ${{ needs.plan.outputs.key }}" \
+            "${{ needs.plan.outputs.commit }}"
+          git push origin "refs/tags/maven/v${{ needs.plan.outputs.version }}"
+
+      - name: Summary for apps
+        if: github.event.inputs.dry_run != 'true'
+        run: |
+          {
+            echo '### io.github.makd:mpv-android'
+            echo "- version: \`${{ needs.plan.outputs.version }}\` (AAR key \`${{ needs.plan.outputs.key }}\`)"
+            echo '- libs.versions.toml:'
+            echo '```toml'
+            echo 'mpvAndroid = "${{ needs.plan.outputs.version }}"'
+            echo '```'
+            echo 'Central can take 10 to 30 minutes after this run before the version resolves.'
+          } >> "$GITHUB_STEP_SUMMARY"
