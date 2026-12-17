@@ -52,8 +52,8 @@ jobs:
 
       - name: Test content keys and patch framework
         run: |
-          bash scripts/test_keys.sh
-          bash scripts/test_patches.sh
+          env -u MPV_BUILD_REPOSITORY_URL bash scripts/test_keys.sh
+          env -u MPV_BUILD_REPOSITORY_URL bash scripts/test_patches.sh
 
       - name: Name this run's release
         id: release
