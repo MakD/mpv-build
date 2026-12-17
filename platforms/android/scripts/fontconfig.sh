@@ -20,6 +20,22 @@ here="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
 . ../../include/depinfo.sh
 . ../../include/path.sh # $SED on macOS, $prefix_dir
 
+fork_meson_min=1.11.0
+fork_meson_pin=1.12.1
+if [ "$action" = build ]; then
+	have=$(meson --version 2>/dev/null || echo 0)
+	if [ "$(printf '%s\n%s\n' "$fork_meson_min" "$have" | sort -V | head -n1)" != "$fork_meson_min" ]; then
+		venv="$(cd ../.. && pwd)/deps/.fork-meson-$fork_meson_pin"
+		if [ ! -x "$venv/bin/meson" ]; then
+			echo "fontconfig.sh: meson $have is older than $fork_meson_min; installing meson $fork_meson_pin in $venv"
+			python3 -m venv "$venv"
+			"$venv/bin/python" -m pip install --quiet "meson==$fork_meson_pin"
+		fi
+		export PATH="$venv/bin:$PATH"
+	fi
+	echo "fontconfig.sh: using meson $(meson --version)"
+fi
+
 if [ "$action" = build ]; then
 	${SED:-sed} -i 's/both_libraries/library/g' src/meson.build
 fi
