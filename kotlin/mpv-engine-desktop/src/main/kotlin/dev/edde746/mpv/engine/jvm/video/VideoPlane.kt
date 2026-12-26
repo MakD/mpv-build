@@ -62,8 +62,7 @@ import kotlin.concurrent.withLock
  * A size change switches the plane to synchronized mode and stages the new viewport destination, so the window's next
  * commit applies the new window size and the new video size together; the plane goes back to desynchronized once a
  * frame at the new size has been carried by a window commit. Each frame presented in synchronized mode asks the window
- * for a commit ([commitParent]): the window commits only when it paints, and with Compose drawing on its own layer it
- * may not paint for a long time.
+ * for a commit ([commitParent]): the window commits only when it draws, and a static UI draws nothing.
  *
  * HDR: the plane is described to the compositor (color-management-v1, parametric PQ or HLG over BT.2020) only when the
  * app allows it, this client can describe it (the compositor advertises the parametric creator, the perceptual intent,
@@ -161,6 +160,8 @@ internal class VideoPlane private constructor(
     private val mpvUpdate = AtomicBoolean(false)
     private val forceRender = AtomicBoolean(false)
     private var frameReady = false
+    /** mpv rendered a frame into the plane since its render context attached: a forced render redisplays it. */
+    private var rendered = false
     /** The plane surface's frame callbacks: requested under [surfaceLock], answered and given up on on the plane's thread. */
     private val frames = WaylandFrames(
         frame = { onDone ->
@@ -175,7 +176,10 @@ internal class VideoPlane private constructor(
     private var presentedHeight = 0
     private var outputRefresh = 0
 
-    /** mpv's first frame is on screen; until then the UI shows black where the video goes. */
+    /**
+     * mpv's first frame (since the plane was last shown) is on screen; until then the UI shows black where the video
+     * goes. The frame that sets it asks the window for a commit, after which the UI reads it.
+     */
     @Volatile var firstFramePresented = false
         private set
 
@@ -338,7 +342,7 @@ internal class VideoPlane private constructor(
     /**
      * Places the plane at [x], [y] in the window's surface, [width] × [height] logical units, in a window of
      * [surfaceScale] pixels per unit; its buffer is at [bufferScale]. Call before the window's next commit (during its
-     * layout or paint): the position is window state, and a size change lands with the window's commit. Never waits on
+     * layout or draw): the position is window state, and a size change lands with the window's commit. Never waits on
      * a stalled present: the plane's thread then applies the latest one before its next frame ([PlaneGuard.applyOrQueue]).
      */
     fun setRect(x: Int, y: Int, width: Int, height: Int, surfaceScale: Double): Unit =
@@ -405,13 +409,14 @@ internal class VideoPlane private constructor(
             Wl.flush(display)
             firstFramePresented = false
         }
+        // Shown again: the last frame goes out again at once, paused or not ([presents]).
         forceRender.set(true)
         loop.post {}
     }
 
     /**
-     * The window is about to commit (its paint). Once a frame at a new size has been carried by a window commit, the
-     * plane goes back to presenting on its own. Skipped while a present holds the surface lock: the next paint counts.
+     * The window committed. Once a frame at a new size has been carried by a window commit, the plane goes back to
+     * presenting on its own. Skipped while a present holds the surface lock: the next commit counts.
      */
     fun parentFrame() {
         if (!surfaceLock.tryLock()) return
@@ -556,6 +561,7 @@ internal class VideoPlane private constructor(
             }
         }
         firstFramePresented = false
+        rendered = false
         Wl.flush(display)
     }
 
@@ -606,10 +612,7 @@ internal class VideoPlane private constructor(
         }
         val (shown, size) = surfaceLock.withLock { (hasRect && visible) to (bufferWidth to bufferHeight) }
         if (!shown) return -1
-        // Never an empty buffer as the first present: a compositor may ignore the frame callback of that commit forever.
-        if (!firstFramePresented && !frameReady) return -1
-        if (!frameReady && !forceRender.get()) return -1
-        present(size.first, size.second)
+        if (presents(frameReady, forceRender.get(), rendered)) present(size.first, size.second)
         return -1
     }
 
@@ -643,15 +646,24 @@ internal class VideoPlane private constructor(
         }
         if (renderError != 0) log.i(TAG) { "video plane: mpv renders again" }
         renderError = 0
-        val (swapped, synced) = surfaceLock.withLock {
+        // Under the lock that hides the plane: a frame rendered as it hid never reaches the screen, and the plane shows a
+        // frame (firstFramePresented) exactly while it is visible with one swapped in.
+        val (swapped, synced, first) = surfaceLock.withLock {
             if (destroyed) return
+            if (!visible) {
+                // Redisplayed once shown again ([applyVisible] forces it).
+                rendered = true
+                return
+            }
             frames.request(::frameDone)
             val ok = Egl.swap(eglDisplay, eglSurface)
             if (ok && syncMode && resizedFrameSerial != resizeSerial && w == bufferWidth && h == bufferHeight) {
                 resizedFrameSerial = resizeSerial
                 parentFramesSinceResizedFrame = 0
             }
-            ok to syncMode
+            val first = ok && !firstFramePresented
+            if (ok) firstFramePresented = true
+            Triple(ok, syncMode, first)
         }
         MpvFfi.mpv_render_context_report_swap(render)
         if (!swapped) {
@@ -659,12 +671,12 @@ internal class VideoPlane private constructor(
             forceRender.set(true)
             return
         }
+        rendered = true
         presentedWidth = w
         presentedHeight = h
         frameCount++
-        firstFramePresented = true
         Wl.flush(display)
-        if (synced) commitParent()
+        if (synced || first) commitParent()
     }
 
     /** A frame callback's `done`, on the plane's thread: the next frame may go. */
@@ -922,3 +934,10 @@ internal class VideoPlane private constructor(
             }
     }
 }
+
+/**
+ * Whether the plane presents now: mpv has a new frame ([frameReady]), or a present is owed ([forced]: a new size, shown
+ * again, a colour change) and mpv rendered into the plane before ([rendered]), so it has a frame to render again, paused
+ * or not. Never an empty buffer as the first present: a compositor may ignore the frame callback of that commit forever.
+ */
+internal fun presents(frameReady: Boolean, forced: Boolean, rendered: Boolean): Boolean = frameReady || (forced && rendered)

@@ -92,11 +92,12 @@ object GpuVoPolicy {
     /**
      * Whether the hardware decoder dropped the file's HDR signalling: `video-params` reported an HDR transfer for this
      * file ([hdrSeen]) and now, still on MediaCodec, reports [gamma] as SDR. On the plane MediaCodec tags the buffers
-     * with the decoder's own colour aspects, and FFmpeg configures the decoder without the container's, so a decoder
-     * that reports the bitstream's aspects only on the frames that carry them shows PQ video as washed-out SDR.
-     * Measured on the Pixel 7: `c2.google.av1.decoder` with AV1 HDR10 reports BT.2020 PQ on the sequence-header frames
-     * and BT.709 on every other one (settling on BT.709 after the first second). The software decoder reads the aspects
-     * from the bitstream, so the file moves to software decode on the GL vo ([REASON_HDR_ASPECTS]).
+     * with the decoder's own colour aspects over the container's, which it is configured with. For a file whose
+     * container declares no colour, a decoder that reports the bitstream's aspects only on the frames that carry them
+     * shows PQ video as washed-out SDR. Measured on the Pixel 7: `c2.google.av1.decoder` with such an AV1 HDR10 file
+     * reports BT.2020 PQ on the sequence-header frames and BT.709 on every other one (settling on BT.709 after the first
+     * second). The software decoder reads the aspects from the bitstream, so the file moves to software decode on the
+     * GL vo ([REASON_HDR_ASPECTS]).
      */
     fun hardwareDroppedHdr(hdrSeen: Boolean, gamma: String?, hwdecCurrent: String?): Boolean =
         hdrSeen && hwdecCurrent == "mediacodec" && gamma != null && !isHdrTransfer(gamma)
@@ -429,9 +430,10 @@ object GpuVoPolicy {
      * `time-pos`), the first frames counted so far ([restarts], `playback-restart`), the pts of the packet the video
      * decoder took last ([videoReaderPts], `demuxer-cache-state`'s video `reader-pts`), and what decides whether a
      * frame is due: a load or a seek waiting for its first frame ([restartPending], `seeking`), a pause (the user's, or
-     * the app's on a lost Surface: [paused], `pause`), buffering ([pausedForCache], `paused-for-cache`) and the end
-     * ([eof], `eof-reached`). The app counts how long a look stays the same: a frame, a packet taken, a pause or a
-     * resume starts the count again.
+     * the app's on a lost Surface: [paused], `pause`), buffering ([pausedForCache], `paused-for-cache`), whether video
+     * waits for the decoder and not the decoder for the source ([videoWaiting]) and the end ([eof], `eof-reached`).
+     * [DecodeStallClock] counts how long a look stays the same: a frame, a packet taken, a pause, a resume or a source
+     * that stops being the wait starts the count again.
      */
     data class DecodeSample(
         val position: Double,
@@ -440,33 +442,61 @@ object GpuVoPolicy {
         val restartPending: Boolean,
         val paused: Boolean,
         val pausedForCache: Boolean,
+        val videoWaiting: Boolean,
         val eof: Boolean,
     )
 
+    /** How long the looks at the current file ([DecodeSample]) have been the same. */
+    class DecodeStallClock {
+        private var sample: DecodeSample? = null
+        private var sinceNanos = 0L
+
+        /** Takes [look] at [nowNanos] (`System.nanoTime`) and returns for how many seconds the looks have been like it. */
+        fun unchangedSeconds(look: DecodeSample, nowNanos: Long): Double {
+            if (look != sample) {
+                sample = look
+                sinceNanos = nowNanos
+            }
+            return (nowNanos - sinceNanos) / 1e9
+        }
+
+        /** Another file, or the same one reloaded: the next look starts the count. */
+        fun reset() {
+            sample = null
+        }
+    }
+
     /**
-     * Whether the current file's video decoder is stuck: [sample] has stayed the same for [unchangedSeconds] and the
-     * demuxer holds [videoCacheSeconds] of video packets for the decoder. A decoder error MediaCodec reports reaches
-     * mpv's own hardware-decoding fallback, across a flush too (this repository's FFmpeg keeps it). One it never
-     * reports doesn't, and the decoder takes input and never answers: the emulator's `c2.goldfish.hevc.decoder` fails a
-     * frame, and when a flush (a seek, or the refresh seek of a `vo` switch) comes first, codec2 drops that error with
-     * the flushed work, so MediaCodec holds every input slot and reports nothing, and FFmpeg waits. That can happen at
-     * the open, after a seek or mid-file.
+     * Whether video packets wait for the decoder and the source is ruled out as what the decoder waits for:
+     * [videoCacheSeconds] of video ahead are at least [DECODE_STALL_MIN_CACHE_SECONDS], or the demuxer wants no more
+     * ([demuxerIdle], `demuxer-cache-idle`: its read-ahead is full or it reached the file's end). A download read
+     * straight off the device stops at one second ahead and reads on at half a second, so a stuck decoder may leave it
+     * anywhere between the two. Not with little video ahead of a demuxer still reading (a slow network, a seek into an
+     * empty cache) or no video waiting ([videoCacheSeconds] null or 0: an audio-only file, cover art, a video stream
+     * that has ended).
+     */
+    fun videoWaiting(videoCacheSeconds: Double?, demuxerIdle: Boolean): Boolean =
+        videoCacheSeconds != null && videoCacheSeconds > 0 && (demuxerIdle || videoCacheSeconds >= DECODE_STALL_MIN_CACHE_SECONDS)
+
+    /**
+     * Whether the current file's video decoder is stuck: [sample] has stayed the same for [unchangedSeconds]
+     * ([DecodeStallClock]). A decoder error MediaCodec reports reaches mpv's own hardware-decoding fallback, across a
+     * flush too (this repository's FFmpeg keeps it). One it never reports doesn't, and the decoder takes input and never
+     * answers: the emulator's `c2.goldfish.hevc.decoder` fails a frame, and when a flush (a seek, or the refresh seek of
+     * a `vo` switch) comes first, codec2 drops that error with the flushed work, so MediaCodec holds every input slot and
+     * reports nothing, and FFmpeg waits. That can happen at the open, after a seek or mid-file.
      *
      * A stall: no new frame and no packet taken for [DECODE_STALL_SECONDS] while a frame is due (a load or a seek
-     * waiting for its first frame, which mpv decodes paused too, or playback not paused), with at least
-     * [DECODE_STALL_MIN_CACHE_SECONDS] of video packets waiting. Never one: the user's pause once the first frame is
-     * shown, buffering (`paused-for-cache`, or less than [DECODE_STALL_MIN_CACHE_SECONDS] of video ahead: a slow
-     * network, a seek into an empty cache), no video read ahead ([videoCacheSeconds] null: an audio-only file, cover
-     * art, a video stream that has ended) and the end of the file. A slow decoder (software, or an exact seek decoding
-     * up to its target) keeps taking packets, so it never counts; a video whose frames are [DECODE_STALL_SECONDS] apart
-     * would.
+     * waiting for its first frame, which mpv decodes paused too, or playback not paused) and video waited all that time
+     * ([videoWaiting]). Never one: the user's pause once the first frame is shown, buffering (`paused-for-cache`) and
+     * the end of the file. A slow decoder (software, or an exact seek decoding up to its target) keeps taking packets, so
+     * it never counts; a video whose frames are [DECODE_STALL_SECONDS] apart would.
      *
      * A stuck decoder that may be hardware ([hardwareAllowed]: the file's `hwdec` is not `no`) gives way to software
      * decode on the GL vo ([DecodeStall.SOFTWARE]); a software one fails the file ([DecodeStall.FAIL]).
      */
-    fun decodeStall(sample: DecodeSample, unchangedSeconds: Double, videoCacheSeconds: Double?, hardwareAllowed: Boolean): DecodeStall = when {
-        sample.eof || sample.pausedForCache || (sample.paused && !sample.restartPending) -> DecodeStall.NONE
-        videoCacheSeconds == null || videoCacheSeconds < DECODE_STALL_MIN_CACHE_SECONDS -> DecodeStall.NONE
+    fun decodeStall(sample: DecodeSample, unchangedSeconds: Double, hardwareAllowed: Boolean): DecodeStall = when {
+        sample.eof || sample.pausedForCache || (sample.paused && !sample.restartPending) || !sample.videoWaiting -> DecodeStall.NONE
         unchangedSeconds < DECODE_STALL_SECONDS -> DecodeStall.NONE
         hardwareAllowed -> DecodeStall.SOFTWARE
         else -> DecodeStall.FAIL
@@ -475,7 +505,7 @@ object GpuVoPolicy {
     /** Far beyond a working decoder's first frame: under 4 s on the emulator through every fallback, in software. */
     const val DECODE_STALL_SECONDS = 10.0
 
-    /** Seconds of video packets ahead that rule the source out as what the decoder waits for. */
+    /** Seconds of video packets ahead that rule out a source still being read as what the decoder waits for. */
     const val DECODE_STALL_MIN_CACHE_SECONDS = 1.0
 
     /** P5 to reshape on gpu-next: [needsDvReshaping], [softwareDecodeNeedsDvReshaping]. */

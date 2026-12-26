@@ -37,6 +37,7 @@ import dev.edde746.mpv.engine.EngineErrorKind
 import dev.edde746.mpv.engine.EngineFeatures
 import dev.edde746.mpv.engine.EngineLogger
 import dev.edde746.mpv.engine.EngineState
+import dev.edde746.mpv.engine.LiveEnd
 import dev.edde746.mpv.engine.LoadRequest
 import dev.edde746.mpv.engine.MPV_STATS_INTERVAL_MS
 import dev.edde746.mpv.engine.MpvAmbientLighting
@@ -126,6 +127,9 @@ public class MpvPlayerEngine(
         /** The GL vo's reason while ambient lighting is on: the plane runs no user shaders. */
         private const val REASON_AMBIENT_LIGHTING = "ambient-lighting"
 
+        /** The GL vo's reason for a file whose video shows turned: MediaCodec's Surface output shows it as it is coded. */
+        private const val REASON_ROTATION = "rotation"
+
         /** mpv's accepted `speed` range. */
         private const val MIN_SPEED = 0.01
         private const val MAX_SPEED = 100.0
@@ -149,8 +153,8 @@ public class MpvPlayerEngine(
 
         /**
          * Paces every engine's stats readings ([setStatsWanted]), decode stall checks ([watchDecodeStall]), budget walk
-         * backs and decoder hold timeouts. A tick only queues the work on its engine's executor, so one daemon thread
-         * serves them all.
+         * backs, live reloads and decoder hold timeouts. A tick only queues the work on its engine's executor, so one
+         * daemon thread serves them all.
          */
         private val statsClock: ScheduledExecutorService by lazy {
             Executors.newSingleThreadScheduledExecutor { Thread(it, "mpv-stats-clock").apply { isDaemon = true } }
@@ -182,6 +186,7 @@ public class MpvPlayerEngine(
             "current-vo" to PropertyFormat.String,
             "dwidth" to PropertyFormat.Int64,
             "dheight" to PropertyFormat.Int64,
+            "video-out-params/rotate" to PropertyFormat.Int64,
             // A GL vo's render target: what the display gets from it (EngineState.outputDynamicRange).
             "video-target-params" to PropertyFormat.String,
             "osd-dimensions" to PropertyFormat.String,
@@ -306,6 +311,9 @@ public class MpvPlayerEngine(
     // Published by the delivery lane / executor for a (re)binding host.
     @Volatile private var videoWidth = 0
     @Volatile private var videoHeight = 0
+
+    /** The output still has to turn the picture by a quarter ([videoWidth] and [videoHeight] are as it is coded). */
+    @Volatile private var videoSideways = false
     @Volatile private var gpuVoActive = false
     @Volatile private var surfaceHints = SurfaceHints(sdr = !options.hdrOutput)
 
@@ -314,9 +322,6 @@ public class MpvPlayerEngine(
 
     /** The vote may switch the display even where that blanks it ([setFrameRateSwitching]). */
     @Volatile private var frameRateChangeAlways = false
-
-    /** The current file is live ([LoadRequest.live]): a decoder refresh may find its position gone from the cache. */
-    private var liveFile = false
 
     // Confined to the executor.
     private var player: MpvPlayer? = null
@@ -364,9 +369,12 @@ public class MpvPlayerEngine(
      */
     private val audio = AudioStateReconciler(
         normalizationFilter = ANDROID_LOUDNESS_NORMALIZATION_FILTER,
-        codecs = { passthroughCodecs.joinToString(",") },
+        // None where mpv.conf lists its own, which stay: the app's passthrough is then never in effect.
+        codecs = { if (userConfig.appWrites("audio-spdif")) passthroughCodecs.joinToString(",") else "" },
         warn = { message, e -> log.w(TAG, e) { "mpv $message" } },
     ) { name, value ->
+        // The speed is the player's own; the filter, the channels and passthrough yield to mpv.conf's.
+        if (name != "speed" && !userConfig.appWrites(name)) return@AudioStateReconciler
         checkNotNull(player).setProperty(name, value)
         if (name != "speed") log.i(TAG) { "$name=${value.ifEmpty { "(none)" }}" }
     }
@@ -449,6 +457,15 @@ public class MpvPlayerEngine(
     /** A load waiting for the bound host's first video Surface; executor-confined. */
     private var pendingLoad: UnsentLoad? = null
 
+    /** The file mpv took last, which a live reload sends again ([reloadLive]); executor-confined. */
+    private var sentRequest: LoadRequest? = null
+
+    /** The live reload scheduled last ([onLiveEnd]), the only one that can still be due. */
+    @Volatile private var lastReload: LiveEnd.Reload? = null
+
+    /** A live reload whose delay passed while the bound host had no video Surface; executor-confined. */
+    private var pendingReload: LiveEnd.Reload? = null
+
     /**
      * The current file decodes on a Dolby Vision decoder ([applyDvRouting]), which hands the video plane a Dolby
      * Vision picture; executor-confined.
@@ -467,9 +484,8 @@ public class MpvPlayerEngine(
     /** A stall check waits on the executor: a busy executor gets one, not a backlog. */
     private val stallCheckQueued = AtomicBoolean()
 
-    /** The last look [checkDecodeStall] took, and since when (`System.nanoTime`) it has been the same; executor-only. */
-    private var stallSample: GpuVoPolicy.DecodeSample? = null
-    private var stallSampleSince = 0L
+    /** How long [checkDecodeStall]'s looks have been the same; executor-only. */
+    private val stallClock = GpuVoPolicy.DecodeStallClock()
 
     /** [args] as a command on [player], false when there's none or mpv refuses it (logged). */
     private fun mpvCommand(args: List<String>): Boolean = mpvCall(args.joinToString(" ")) { it.command(*args.toTypedArray()) }
@@ -526,7 +542,7 @@ public class MpvPlayerEngine(
         decoderHolds.onLoad(id)
         submit("load") {
             publish {
-                load(id)
+                load(id, request.live)
                 initFailure?.let { fail(it) }
             }
             // A load still waiting is replaced, but a refusal of this one gives it back.
@@ -552,36 +568,69 @@ public class MpvPlayerEngine(
     }
 
     /**
+     * Sends [load]'s file to mpv ([sendFile]). One that is refused fails with the reason, then the file mpv plays on is
+     * current again ([MpvLifecycle.keepOutgoing]), or the load it replaced that mpv was never sent goes to mpv in turn
+     * ([keepPlayingFile]). True once mpv took the file.
+     */
+    private fun openFile(load: UnsentLoad): Boolean = sendFile(load.id, load.request) { error ->
+        publish { fail(error) }
+        keepPlayingFile(load)
+    }
+
+    /**
+     * The live stream ended ([MpvLifecycle.takeLiveEnd]): its reload goes to mpv once its delay passed, or mpv pauses at
+     * the end. Any thread, under stateLock.
+     */
+    private fun onLiveEnd(end: LiveEnd) {
+        when (end) {
+            is LiveEnd.Reload -> {
+                lastReload = end
+                statsClock.schedule({ submit("live reload") { reloadLive(end) } }, end.delayMs, TimeUnit.MILLISECONDS)
+            }
+            // Not once a load queued before it replaced the stream: that file would open paused.
+            LiveEnd.Pause -> submit("live end") {
+                if (synchronized(stateLock) { lifecycle.state.eof }) player?.setProperty("pause", true)
+            }
+        }
+    }
+
+    /** Sends the live stream's file again if [reload] is still due; like a load, never while the host has no Surface. */
+    private fun reloadLive(reload: LiveEnd.Reload) {
+        // A replaced stream's delay can pass after the current one's: it must not take that one's place below.
+        if (reload !== lastReload) return
+        pendingReload = reload.takeIf { host != null && !onRealSurface() }
+        if (pendingReload != null) return
+        val request = sentRequest ?: return
+        val id = synchronized(stateLock) { lifecycle.state.loadId.takeIf { lifecycle.reload(reload) } } ?: return
+        sendFile(id, request) { error -> publish { fail(error) } }
+    }
+
+    /**
      * The file's values as mpv's properties ([MpvLoad]; the stream ring within the device's cap,
      * [DemuxerBudget.streamRingCapBytes]), then a plain loadfile: the files mpv opens from this one's playlist keep
      * them. A `content://` document opens as a descriptor mpv takes over (`fdclose://`): mpv can't open the URI. A value
      * ([MpvLoad.refusalFailsLoad]), header list or loadfile mpv refuses, or a document that doesn't open, refuses the
-     * load: it fails with the reason, then the file mpv plays on is current again ([MpvLifecycle.keepOutgoing]), or the
-     * load it replaced that mpv was never sent goes to mpv in turn ([keepPlayingFile]). A refused playback default is
-     * only logged. True once mpv took the file.
+     * file, and [refused] gets the reason: nothing replaced the file mpv plays. A refused playback default is only
+     * logged. True once mpv took the file.
      */
-    private fun openFile(load: UnsentLoad): Boolean {
-        val id = load.id
-        val request = load.request
+    private fun sendFile(id: Long, request: LoadRequest, refused: (EngineError) -> Unit): Boolean {
         val p = player ?: return false
         val fd = if (request.url.startsWith(CONTENT_SCHEME)) {
             try {
                 contentFds.open(request.url)
             } catch (e: Exception) {
                 log.w(TAG, e) { "Opening ${request.url} failed" }
-                publish { fail(EngineError(log.redact("The file can't be opened: ${e.message}"), kind = EngineErrorKind.OPEN)) }
-                keepPlayingFile(load)
+                refused(EngineError(log.redact("The file can't be opened: ${e.message}"), kind = EngineErrorKind.OPEN))
                 return false
             }
         } else {
             null
         }
-        // A refused load: mpv never took the descriptor, and the file mpv plays on is current again.
+        // mpv never took the descriptor.
         fun refuse(e: Throwable): Boolean {
             fd?.let(contentFds::close)
             // mpv-build's MpvException carries no error code to tell the kind by.
-            publish { fail(EngineError(log.redact(e.message ?: "loadfile failed"))) }
-            keepPlayingFile(load)
+            refused(EngineError(log.redact(e.message ?: "loadfile failed")))
             return false
         }
         try {
@@ -593,7 +642,7 @@ public class MpvPlayerEngine(
                 DemuxerBudget.streamRingCapBytes(totalMemBytes),
                 UNCACHED_ROOTS,
                 cacheForced = userConfig["cache"] == "yes",
-            )
+            ) + synchronized(stateLock) { lifecycle.fileProperties }
             for ((name, value) in fileProperties) {
                 if (MpvLoad.refusalFailsLoad(name)) p.setAppProperty(name, value) else mpvCall(name) { it.setAppProperty(name, value) }
             }
@@ -605,7 +654,7 @@ public class MpvPlayerEngine(
         return loadEntries.issue(id, { p.command("loadfile", if (fd != null) "fdclose://$fd" else request.url, "replace") }) { outcome ->
             outcome.fold(
                 onSuccess = {
-                    liveFile = request.live
+                    sentRequest = request
                     event("loadfile") { it.onLoadfile() }
                     true
                 },
@@ -844,7 +893,8 @@ public class MpvPlayerEngine(
             val position = state.positionSeconds
             val start = state.cacheStartSeconds
             val end = state.cacheEndSeconds
-            if (!liveFile || (start != null && end != null && position in start..end)) {
+            // A live file's position may be gone from the cache.
+            if (sentRequest?.live != true || (start != null && end != null && position in start..end)) {
                 p.command("seek", String.format(Locale.ROOT, "%.3f", position), "absolute+exact")
                 log.i(TAG) { "Decoder refreshed after the display switch: seek to $position s" }
             } else {
@@ -1121,7 +1171,10 @@ public class MpvPlayerEngine(
     }
 
     override fun stop() {
-        submit("stop") { player?.command("stop") }
+        submit("stop") {
+            publish { stop() }
+            player?.command("stop")
+        }
     }
 
     override fun subtitleSeek(forward: Boolean) {
@@ -1177,6 +1230,20 @@ public class MpvPlayerEngine(
         if (frameRateChangeAlways == !seamlessOnly) return
         frameRateChangeAlways = !seamlessOnly
         synchronized(stateLock) { frameRateVote.revote() }
+    }
+
+    /**
+     * How bright subtitles are drawn over HDR video, for a TV that shows them too bright there: [percent] (0–100) of
+     * their sRGB values, so 50 leaves about a fifth of the light. 100, the default, changes nothing, and nothing changes
+     * their opacity or how they look over SDR video. It takes effect at once, a paused picture included, and outlives
+     * files. Only the video plane has it (mpv-build's `vo-mediacodec-osd-hdr-brightness`): on the GL vo mpv.conf's
+     * `sub-hdr-peak` does this with `vo=gpu-next`. Any thread.
+     */
+    public fun setHdrSubtitleBrightness(percent: Int) {
+        val value = percent.coerceIn(0, 100).toString()
+        submit("HDR subtitle brightness") {
+            mpvCall("vo-mediacodec-osd-hdr-brightness=$value") { it.setAppProperty("vo-mediacodec-osd-hdr-brightness", value) }
+        }
     }
 
     /**
@@ -1311,7 +1378,7 @@ public class MpvPlayerEngine(
     /** Binds the view that hosts this engine's Surfaces (main thread). Unbinding opens a load still waiting for it. */
     internal fun bindHost(host: MpvVideoView?) {
         this.host = host.takeUnless { released.get() }
-        host?.onVideoSize(videoWidth, videoHeight)
+        host?.onVideoSize(videoWidth, videoHeight, videoSideways)
         host?.onGpuVo(gpuVoActive)
         host?.onSurfaceHints(surfaceHints)
         host?.onVideoLayout(videoLayout)
@@ -1320,6 +1387,7 @@ public class MpvPlayerEngine(
     }
 
     private fun runPendingLoad() {
+        pendingReload?.let(::reloadLive)
         val load = pendingLoad ?: return
         pendingLoad = null
         loadFile(load)
@@ -1421,8 +1489,11 @@ public class MpvPlayerEngine(
                 // the video (as the Apple engine on iOS), they keep the video's proportions on every screen shape, and
                 // `sub-pos` moves them by shares of the picture: the controls' lift is the part of them over it
                 // (subtitleFrame, from osd-dimensions). The style's margins (and a picture running past the surface,
-                // applyVideoLayout) place them by the screen instead.
-                setOption("sub-scale-with-window", "no")
+                // applyVideoLayout) place them by the screen instead. A TV is always landscape and the screen's shape is
+                // the one subtitles are authored for: sized by the video, a letterboxed film's text shrinks with its
+                // picture, so a TV keeps mpv's sizing by the screen (as the Apple engine on tvOS); `sub-pos` still
+                // places them in the picture.
+                if (!options.tv) setOption("sub-scale-with-window", "no")
                 setOption("sub-use-margins", yesNo(subtitleStyle.useMargins))
                 options.logLevel?.let(::setLogLevel)
                 // The user's mpv.conf after the engine's own options; every later engine write yields to it
@@ -1739,8 +1810,9 @@ public class MpvPlayerEngine(
      * Per-file decode routing inside `on_preloaded`: the demuxer has opened the file, no decoder exists yet, and mpv
      * waits for the answer. Streams hardware cannot serve decode in software from the start, on the GL vo; Dolby
      * Vision P5 without a decoder that converts it decodes in software on gpu-next, which reshapes it. A file whose
-     * `hwdec` is `no` (hardware decoding off) goes to the GL vo too, since the plane takes MediaCodec buffers only.
-     * Returns the file's video track; null without one.
+     * `hwdec` is `no` (hardware decoding off) goes to the GL vo too, since the plane takes MediaCodec buffers only, and
+     * so does one whose container turns the picture ([MpvState.VideoTrack.turned]), which the plane can't. Returns the
+     * file's video track; null without one.
      */
     private fun applyDecodeRouting(p: MpvPlayer): MpvState.VideoTrack? {
         val tracks = MpvState.videoTracks(p.getString("track-list"))
@@ -1760,12 +1832,14 @@ public class MpvPlayerEngine(
         val route = when {
             softwareChosen -> "software decode on the GL vo (hwdec=no)"
             needs -> "software decode on the GL vo"
+            track?.turned == true -> "hwdec on the GL vo (turned ${track.rotation} degrees)"
             else -> "hwdec"
         }
         log.i(TAG) { "Decode routing: track=$id codec=${track?.codec} profile=${track?.codecProfile} -> $route" }
         holdHwdec(p, GpuVoPolicy.REASON_CODEC_SW_DECODE, needs)
         setGpuVoRequirement(GpuVoPolicy.REASON_CODEC_SW_DECODE, needs)
         setGpuVoRequirement(GpuVoPolicy.REASON_HWDEC_OFF, softwareChosen)
+        setGpuVoRequirement(REASON_ROTATION, track?.turned == true)
         decoderContentFps = track?.fps
         val mime = MediaCodecQuery.mimeTypeForCodec(track?.codec)
         val width = track?.width
@@ -1896,7 +1970,7 @@ public class MpvPlayerEngine(
 
     /** Looks at the file that just loaded every [STALL_SAMPLE_MS] until it ends ([checkDecodeStall]). */
     private fun watchDecodeStall() {
-        stallSample = null
+        stallClock.reset()
         if (stallTick != null || player == null) return
         stallTick = statsClock.scheduleWithFixedDelay({ queueStallCheck() }, STALL_SAMPLE_MS, STALL_SAMPLE_MS, TimeUnit.MILLISECONDS)
     }
@@ -1904,7 +1978,7 @@ public class MpvPlayerEngine(
     private fun stopDecodeStallWatch() {
         stallTick?.cancel(false)
         stallTick = null
-        stallSample = null
+        stallClock.reset()
     }
 
     /** A [statsClock] tick: queues a stall check unless one still waits; a released engine's tick stops itself. */
@@ -1929,6 +2003,9 @@ public class MpvPlayerEngine(
         // Unavailable until playback is initialized, when the first frame is due as well.
         val restartPending = p.getFlag("seeking") ?: true
         val pausedForCache = p.getFlag("paused-for-cache") == true
+        val videoWaiting = GpuVoPolicy.videoWaiting(cache?.seconds, demuxerIdle = p.getFlag("demuxer-cache-idle") == true)
+        // mpv's own: the state of a live stream that ended says it buffers.
+        val eof = p.getFlag("eof-reached") == true
         val sample = synchronized(stateLock) {
             val state = lifecycle.state
             if (state.error != null) return
@@ -1939,17 +2016,13 @@ public class MpvPlayerEngine(
                 restartPending = restartPending,
                 paused = state.paused || lifecycle.held,
                 pausedForCache = pausedForCache,
-                eof = state.eof,
+                videoWaiting = videoWaiting,
+                eof = eof,
             )
         }
-        val now = System.nanoTime()
-        if (sample != stallSample) {
-            stallSample = sample
-            stallSampleSince = now
-        }
-        val unchanged = (now - stallSampleSince) / 1e9
+        val unchanged = stallClock.unchangedSeconds(sample, System.nanoTime())
         val hwdec = p.getString("hwdec")
-        val decision = GpuVoPolicy.decodeStall(sample, unchanged, cache?.seconds, hardwareAllowed = hwdec != "no")
+        val decision = GpuVoPolicy.decodeStall(sample, unchanged, hardwareAllowed = hwdec != "no")
         if (decision == GpuVoPolicy.DecodeStall.NONE) return
         val stall = String.format(
             Locale.ROOT,
@@ -1962,7 +2035,7 @@ public class MpvPlayerEngine(
             // The reload: an exact seek to the current position, which repeats a seek still waiting for its frame.
             p.command("seek", "0", "relative+exact")
             setGpuVoRequirement(GpuVoPolicy.REASON_SW_DECODE, true)
-            stallSample = null
+            stallClock.reset()
         } else {
             stopDecodeStallWatch()
             val error = EngineError("Video decoding stalled: no frame for ${unchanged.toInt()} s", kind = EngineErrorKind.DECODE)
@@ -1988,13 +2061,15 @@ public class MpvPlayerEngine(
     // State
 
     /**
-     * Applies [change] to the lifecycle (which may also update the engine's own inputs to it), places the frame-rate
-     * vote it calls for and tells the listener what is due ([MpvLifecycle.publishable]), under stateLock.
+     * Applies [change] to the lifecycle (which may also update the engine's own inputs to it), follows a live stream's
+     * end ([onLiveEnd]), places the frame-rate vote it calls for and tells the listener what is due
+     * ([MpvLifecycle.publishable]), under stateLock.
      */
     private inline fun publish(change: MpvLifecycle.() -> Unit) {
         synchronized(stateLock) {
             val wasTall = lifecycle.state.video?.tall == true
             lifecycle.change()
+            lifecycle.takeLiveEnd()?.let(::onLiveEnd)
             val state = lifecycle.state
             val tall = state.video?.tall == true
             if (tall != wasTall) host?.onVideoTall(tall)
@@ -2055,10 +2130,14 @@ public class MpvPlayerEngine(
                 "vo-format-rejected" -> if (change.flag() == true) {
                     submit("rejected format route") { setGpuVoRequirement(GpuVoPolicy.REASON_FORMAT_REJECTED, true) }
                 }
-                "dwidth", "dheight" -> {
+                "dwidth", "dheight", "video-out-params/rotate" -> {
                     val value = (change as? PropertyChange.Int64)?.value?.toInt() ?: 0
-                    if (change.name == "dwidth") videoWidth = value else videoHeight = value
-                    if (videoWidth > 0 && videoHeight > 0) host?.onVideoSize(videoWidth, videoHeight)
+                    when (change.name) {
+                        "dwidth" -> videoWidth = value
+                        "dheight" -> videoHeight = value
+                        else -> videoSideways = value % 180 == 90
+                    }
+                    if (videoWidth > 0 && videoHeight > 0) host?.onVideoSize(videoWidth, videoHeight, videoSideways)
                 }
                 "osd-dimensions" -> {
                     // The picture moves within the subtitle plane (a rotation, a new file): lifted subtitles follow.

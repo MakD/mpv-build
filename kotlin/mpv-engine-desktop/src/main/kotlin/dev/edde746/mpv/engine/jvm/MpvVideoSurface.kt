@@ -3,33 +3,31 @@ package dev.edde746.mpv.engine.jvm
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
-import java.awt.Window
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.withTimeoutOrNull
-import kotlin.time.Duration.Companion.seconds
-
-/** How long the window may take to realize the canvas the video goes into before the playback fails. */
-private val ATTACH_TIMEOUT = 5.seconds
+import dev.composedcomp.DirectCompositionWindowScope
 
 /**
- * The video of [engine], filling its bounds. Place it under the player controls in [window], the one window the
- * engine plays into:
+ * The video of [engine], filling its bounds. Place it under the player controls in [window], the compose-dcomp window
+ * the engine plays into (`runDirectCompositionWindow`'s scope):
  *
- * - Windows: transparent; mpv renders into a native child window under the whole Compose layer, so the
- *   video always fills the window's canvas.
- * - Linux in a Wayland session: transparent (black until mpv's first frame); mpv renders into a Wayland subsurface
- *   under the window, which must be a [WaylandWindow], and shows where Compose draws nothing over it.
- * - Linux in an X11 session: black; every playback fails, saying video needs a Wayland session.
+ * - Windows: mpv renders into a native child window covering the window's client area, under the whole Compose layer.
+ * - Linux (Wayland): mpv renders into a Wayland subsurface under the window's surface, over this element's bounds.
  *
- * The engine starts mpv once this has been composed and the window is showing. A window whose canvas doesn't appear
- * within 5 s (Skiko's components no longer what the host looks for) fails the playback with that error.
+ * The element clears what Compose drew under it, so the video shows through it and under everything drawn after it; it
+ * is black until the video can show (Windows: the child window exists and fills the window; Linux: mpv's first frame).
+ * The engine starts mpv once this has been composed; after [MpvPlayerEngine.release] it attaches nothing. An engine
+ * plays into one window, the first it is shown in, for its whole life: another window takes another engine. The video
+ * lives on the window: close the window only once [MpvPlayerEngine.awaitReleased] answers [ReleaseOutcome.RELEASED].
+ *
+ * Compose it only once the window's `onReady` has returned. A failure before that ends the window without
+ * `onCloseRequest`, so there is no moment to release the engine, and its video would outlive the window.
  */
 @Composable
-public fun MpvVideoSurface(engine: MpvPlayerEngine, window: Window, modifier: Modifier = Modifier) {
-    LaunchedEffect(engine, window) {
-        // The canvas (and its native handle) appears only once AWT has realized the window.
-        withTimeoutOrNull(ATTACH_TIMEOUT) { while (!engine.attach(window)) delay(16) } ?: engine.attachTimedOut(ATTACH_TIMEOUT)
+public fun MpvVideoSurface(engine: MpvPlayerEngine, window: DirectCompositionWindowScope, modifier: Modifier = Modifier) {
+    // Another engine or window is another video: none of the last one's effects carry over.
+    key(engine, window) {
+        LaunchedEffect(Unit) { engine.attach(window) }
+        engine.host.Content(window, modifier.fillMaxSize())
     }
-    engine.host.Content(modifier.fillMaxSize())
 }

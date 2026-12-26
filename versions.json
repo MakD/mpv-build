@@ -13,39 +13,47 @@
   "components": {
     "mpv": {
       "kind": "git",
-      "version": "v0.41.0",
+      "version": "v0.42.0-219-g37d7b139a",
       "url": "https://github.com/mpv-player/mpv",
-      "ref": "v0.41.0",
-      "commit": "41f6a645068483470267271e1d09966ca3b9f413",
-      "provenance": "Tag carried over from main.swift; commit is the annotated tag's dereferenced target, resolved 2026-09-01 with `git ls-remote https://github.com/mpv-player/mpv 'refs/tags/v0.41.0*'` (peeled ^{} line).",
-      "platforms": ["apple", "android", "linux", "windows"],
-      "overrides": {
-        "linux": {
-          "version": "master-2026-11-22",
-          "ref": "37d7b139af0a00027b46b2435fa7d108014c820f",
-          "commit": "37d7b139af0a00027b46b2435fa7d108014c820f",
-          "provenance": "Upstream master as it stood once PR #18845 (\"libmpv: use the gpu-next renderer by default in the render API\") landed on 2026-11-22; its last commit is this one, resolved 2026-12-09 in a clone of https://github.com/mpv-player/mpv and checked to be on master (`git merge-base --is-ancestor`). No release has the render API's gpu-next backend yet (v0.42.0 predates it by 219 commits), and the libmpv embedders on Linux render through that API, so the linux group alone moves off the shared v0.41.0 pin; it builds the whole series from series.linux (patches/mpv/series.linux says how it relates to series.common). It needs libplacebo >= 7.387.0 and wayland-client >= 1.23 (the libplacebo and wayland pins); its wayland-protocols >= 1.38 is the container's (noble-updates: 1.45). Fetched by commit, since no tag names it."
-        }
-      }
+      "ref": "37d7b139af0a00027b46b2435fa7d108014c820f",
+      "commit": "37d7b139af0a00027b46b2435fa7d108014c820f",
+      "provenance": "Upstream master as it stood once PR #18845 (\"libmpv: use the gpu-next renderer by default in the render API\") landed on 2026-11-22; its last commit is this one, resolved 2026-12-09 in a clone of https://github.com/mpv-player/mpv and checked to be on master (`git merge-base --is-ancestor`). The next release to move to is v0.43.0: a v0.42.x point release leaves the release branch and lacks these commits. One pin for every group since 2026-12-23; linux built it alone from 2026-12-09, the others v0.41.0. No release has the render API's gpu-next backend, which the libmpv embedders on Linux render through (v0.42.0 predates it by 219 commits, among them the timed-frame pacing the commits of 2026-11-19 rewrote). The 84 master commits after it up to af4a2cd74 (2026-12-21) were reviewed 2026-12-23: four gpu-next fixes are in series.common (0250, 0251, 0255, 0256); the rest is Wayland, macOS windows, ICC, motion interpolation and CI, and 412645e6e reworks the subtitle packer our atlas patches replace. It needs libplacebo >= 7.387.0 (the libplacebo pins) and, on linux, wayland-client >= 1.23 (the wayland pin); its wayland-protocols >= 1.38 is the container's.",
+      "platforms": [
+        "apple",
+        "android",
+        "linux",
+        "windows"
+      ],
+      "overrides": {}
     },
     "ffmpeg": {
       "kind": "git",
-      "version": "n8.0.1",
+      "version": "n8.0.4",
       "url": "https://github.com/FFmpeg/FFmpeg",
-      "ref": "n8.0.1",
-      "commit": "894da5ca7d742e4429ffb2af534fcda0103ef593",
-      "provenance": "Tag carried over from main.swift; commit is the annotated tag's dereferenced target, resolved 2026-09-01 with `git ls-remote https://github.com/FFmpeg/FFmpeg 'refs/tags/n8.0.1*'` (peeled ^{} line).",
-      "platforms": ["apple", "android", "linux", "windows"],
+      "ref": "n8.0.4",
+      "commit": "254f19d922331abe208bd4f0b7df0fb0d493fd4a",
+      "provenance": "Point release of 2026-11-30, 1,813 commits after n8.0.1, among them the fixes of 221 CVEs in NVD. Annotated tag object ea8369e43d275b6345ed6624917bf6c878ae1707, signed by Michael Niedermayer's key DD1EC9E8DE085C629B3E1846B18E8928B3948D64 (signature not checked), dereferences to this commit on GitHub and on code.ffmpeg.org, resolved 2026-12-23 with `git ls-remote https://github.com/FFmpeg/FFmpeg 'refs/tags/n8.0.4*'` (peeled ^{} line).",
+      "platforms": [
+        "apple",
+        "android",
+        "linux",
+        "windows"
+      ],
       "overrides": {}
     },
     "libass": {
       "kind": "git",
-      "version": "0.17.5",
+      "version": "0.17.5-44-gcd8fce7",
       "url": "https://github.com/libass/libass",
-      "ref": "0.17.5",
-      "commit": "4a05d8127f525943ebf45fdc6497c9e665947f0d",
-      "provenance": "Resolved 2026-09-09 with `git ls-remote https://github.com/libass/libass 'refs/tags/0.17.5*'`; the annotated tag's peeled ^{} line is the commit. Upstream libass; everything the edde746/libass fork carried on top now lives in patches/libass/series.common.",
-      "platforms": ["apple", "android", "linux", "windows"],
+      "ref": "cd8fce77b7d7886cee431d8a8b168779df518596",
+      "commit": "cd8fce77b7d7886cee431d8a8b168779df518596",
+      "provenance": "Upstream master at 2026-12-20, its tip on 2026-12-23 (`git ls-remote`, then `git describe`: 44 commits after 0.17.5). No release has its fixes yet: CVE-2026-95127 (89cc0f4), the double frees of embedded font data and HarfBuzz tables (587bec5, be773a5), the out-of-bounds write in sub_recode (d4fa710) and Core Text fallback beyond the BMP (2e16911). Return to a tag at the first release that contains this commit. What the edde746/libass fork carried on top now lives in patches/libass/series.common.",
+      "platforms": [
+        "apple",
+        "android",
+        "linux",
+        "windows"
+      ],
       "overrides": {}
     },
     "mpv-winbuild-cmake": {
@@ -55,7 +63,9 @@
       "ref": "master",
       "commit": "87e22100409984f2e46fc1895e3265a64f999893",
       "provenance": "Windows meta-build system (clang/rust toolchain plus the full dependency graph feeding libmpv-2.dll). Upstream publishes no release tags, so the pin is a master commit frozen by its hash; its internal dependency pins are keyed through this commit (see platforms/windows/README.md). First resolved 2026-09-01 as the master tip cd1edc11; moved 2026-10-13 to 87e22100 (\"curl: fix build with current libssh\", the next master commit after cd1edc11), because libssh master moved the SCP declarations out of libssh.h and curl stopped compiling. The master commits after it (llvm release/23.x, libvpl, libaribcaption, angle-headers) are deliberately not taken.",
-      "platforms": ["windows"],
+      "platforms": [
+        "windows"
+      ],
       "overrides": {}
     },
     "mingw-w64": {
@@ -65,7 +75,9 @@
       "ref": "master",
       "commit": "5ea8e9facd013b815f5f29f20ef26a566319a3de",
       "provenance": "Headers and CRT for the windows cross-toolchain. winbuild clones the master tip at toolchain-bootstrap time, which is the one ABI-defining input the winbuild commit pin cannot see. Pinned to the master tip as of 2026-08-05T15:47Z, the moment upstream winbuild last built its own toolchain cache (llvm_clang.yml run 31022056534): every green daily mpv_clang build since compiles the full dependency graph, libvpl included, against exactly these headers. Later mingw-w64 master (the late-August secure-API restructure and its preparatory series) breaks libvpl's MinGW compat macros, and one intermediate commit (ca4cc40b) additionally ships a Makefile.in out of sync with its own tree. Resolved 2026-09-01 from the GitHub commits API (master, until=2026-08-05T15:47:20Z) and frozen by commit.",
-      "platforms": ["windows"],
+      "platforms": [
+        "windows"
+      ],
       "overrides": {}
     },
     "llvm": {
@@ -75,7 +87,9 @@
       "ref": "release/22.x",
       "commit": "ca7933e47d3a3451d81e72ac174dcb5aa28b59d1",
       "provenance": "Host clang/lld cross-toolchain sources; winbuild clones the release/22.x branch tip at bootstrap time, the last live-fetch in the toolchain after the mingw-w64 pin. Pinned to the current branch tip (unmoved since 2026-06-15, and the same tip upstream's own 2026-08-05 toolchain build used), resolved 2026-09-01 with the GitHub commits API for release/22.x and frozen by commit.",
-      "platforms": ["windows"],
+      "platforms": [
+        "windows"
+      ],
       "overrides": {}
     },
     "svt-av1": {
@@ -84,8 +98,10 @@
       "url": "https://gitlab.com/AOMediaCodec/SVT-AV1",
       "ref": "v3.1.2",
       "commit": "b33dcc56cc64fcb3b3569094af8ab1d0d81ab4c1",
-      "provenance": "SVT-AV1 encoder for the windows ffmpeg. winbuild builds the master tip, which follows ffmpeg master; SVT-AV1 4.0 removed EbSvtAv1EncConfiguration.enable_adaptive_quantization, which the pinned ffmpeg n8.0.1 still sets unguarded, so the master tip cannot link against a release ffmpeg. v3.1.2 is the newest release that keeps the 3.x API. Resolved 2026-09-01 from the GitLab tags API (annotated tag dereferenced to commit) and frozen by commit.",
-      "platforms": ["windows"],
+      "provenance": "SVT-AV1 encoder for the windows ffmpeg. winbuild builds the master tip, which follows ffmpeg master. Pinned because SVT-AV1 4.0 removed EbSvtAv1EncConfiguration.enable_adaptive_quantization, which ffmpeg n8.0.1 set unguarded; the pinned n8.0.4 handles 3.x and 4.x (43d3951d6), so the pin may move to a 4.x release. v3.1.2 is the newest release that keeps the 3.x API. Resolved 2026-09-01 from the GitLab tags API (annotated tag dereferenced to commit) and frozen by commit.",
+      "platforms": [
+        "windows"
+      ],
       "overrides": {}
     },
     "nv-codec-headers": {
@@ -94,8 +110,11 @@
       "url": "https://github.com/FFmpeg/nv-codec-headers",
       "ref": "n13.0.19.1",
       "commit": "88fee5c37318c991a8762d423530f91681e32e3a",
-      "provenance": "NVIDIA codec headers (ffnvcodec) for the windows and linux ffmpeg. winbuild builds the master tip (13.1 in-dev), which follows ffmpeg master; 13.1 reshapes NV_ENC_CLOCK_TIMESTAMP_SET, whose countingType member the pinned ffmpeg n8.0.1 nvenc wrapper still uses, so the tip cannot build with a release ffmpeg. n13.0.19.1 is the newest 13.0-series release. The linux ffmpeg 7.1 override's configure accepts ffnvcodec >= 12.1.14.0, which this pin satisfies. Resolved 2026-09-01 from the GitHub commits API for the tag and frozen by commit.",
-      "platforms": ["linux", "windows"],
+      "provenance": "NVIDIA codec headers (ffnvcodec) for the windows and linux ffmpeg. winbuild builds the master tip (13.1 in-dev), which follows ffmpeg master. Pinned because 13.1 reshapes NV_ENC_CLOCK_TIMESTAMP_SET, whose countingType member ffmpeg n8.0.1's nvenc wrapper used; the pinned n8.0.4 handles 13.0 and 13.1 (8bcce7e1e), so the pin may move. n13.0.19.1 is the newest 13.0-series release. Resolved 2026-09-01 from the GitHub commits API for the tag and frozen by commit.",
+      "platforms": [
+        "linux",
+        "windows"
+      ],
       "overrides": {}
     },
     "wayland": {
@@ -104,8 +123,10 @@
       "url": "https://gitlab.freedesktop.org/wayland/wayland.git",
       "ref": "1.23.1",
       "commit": "a9fec8dd65977c57f4039ced34327204d9b9d779",
-      "provenance": "Upstream freedesktop.org annotated tag object cf2d615d2de6adf8f4d3eafc551238b33c8e59bc (1.23.1) dereferences to this root commit, resolved 2026-12-09 with `git ls-remote https://gitlab.freedesktop.org/wayland/wayland.git 'refs/tags/1.23.1*'`; no submodules. The linux mpv pin needs wayland-client, wayland-cursor and wayland-scanner >= 1.23.0, and the pinned container (noble, noble-updates included) has 1.22. Built into the prefix for mpv's configure and link only: libmpv keeps the host's libwayland-client.so.0 and libwayland-cursor.so.0 at run time (no BIND_NOW, so the one 1.23 function mpv calls, in its own Wayland windows, binds only there) and the tarball ships neither. The oldest release mpv accepts, so libmpv compiles against no libwayland API newer than mpv requires.",
-      "platforms": ["linux"],
+      "provenance": "Upstream freedesktop.org annotated tag object cf2d615d2de6adf8f4d3eafc551238b33c8e59bc (1.23.1) dereferences to this root commit, resolved 2026-12-09 with `git ls-remote https://gitlab.freedesktop.org/wayland/wayland.git 'refs/tags/1.23.1*'`; no submodules. The mpv pin needs wayland-client, wayland-cursor and wayland-scanner >= 1.23.0, and the pinned container (noble, noble-updates included) has 1.22. Built into the prefix for mpv's configure and link only: libmpv keeps the host's libwayland-client.so.0 and libwayland-cursor.so.0 at run time (no BIND_NOW, so the one 1.23 function mpv calls, in its own Wayland windows, binds only there) and the tarball ships neither. The oldest release mpv accepts, so libmpv compiles against no libwayland API newer than mpv requires.",
+      "platforms": [
+        "linux"
+      ],
       "overrides": {}
     },
     "libaribcaption": {
@@ -115,7 +136,20 @@
       "ref": "v1.1.2",
       "commit": "c64c23b8905ba514b87c9789269e9f66f949ffe0",
       "provenance": "ARIB STD-B24 caption decoder for the windows ffmpeg. winbuild builds the master tip and compiles it with -DHAVE_OPENSSL=1; master 6c3b4f36 (2026-10-06) renamed the bundled MD5 to aribcc_md5_* and stopped mapping it to OpenSSL's, while src/base/md5.c is still compiled out under HAVE_OPENSSL, so the master tip leaves aribcc_md5_init/update/final undefined and the ffmpeg link fails. v1.1.2 is the newest release and predates the rename. Lightweight tag; resolved 2026-10-13 from the GitHub tags and git refs APIs and frozen by commit.",
-      "platforms": ["windows"],
+      "platforms": [
+        "windows"
+      ],
+      "overrides": {}
+    },
+    "expat": {
+      "kind": "archive",
+      "version": "2.11.0",
+      "url": "https://github.com/libexpat/libexpat/releases/download/R_2_11_0/expat-2.11.0.tar.xz",
+      "sha256": "61e7614b602201c28a189dafee78f5bceaee192bbde46a930752ff09cf5542fa",
+      "provenance": "Fork addition: fontconfig's XML parser for the android libass. Hashed the complete expat-2.11.0.tar.xz downloaded on 2026-12-17 from the libexpat/libexpat GitHub release R_2_11_0, whose tag dereferences to commit bbdb35e85b68284cb20ad8876c56e9b80175babb (git ls-remote). TODO(provenance): check the release's detached signature (expat-2.11.0.tar.xz.asc) before the next bump.",
+      "platforms": [
+        "android"
+      ],
       "overrides": {}
     },
     "fontconfig": {
@@ -125,21 +159,15 @@
       "ref": "main",
       "commit": "be20036a56b47a8fea5012fc2896beed6481f3ec",
       "provenance": "Font configuration for libass in the windows build. winbuild builds the main tip and applies its own fontconfig-0001/0002 patches with git am; upstream dff5c35 (\"Add portal indexer APIs\", 2026-10-30) changed src/fcdir.c and the patches no longer apply, so every cold windows build failed at fontconfig's patch step. be20036a (\"Fix deprecation warning for XML_GetCurrentLineNumber\", 2026-10-30) is the newest main commit both patches apply to (git apply --check over the 12 newest main commits, resolved 2026-10-31 from a clone of the repository). Drop this pin once winbuild rebases its fontconfig patches onto a newer main.",
-      "platforms": ["windows", "android"],
+      "platforms": [
+        "windows",
+        "android"
+      ],
       "overrides": {
         "android": {
           "ref": "be20036a56b47a8fea5012fc2896beed6481f3ec"
         }
       }
-    },
-    "expat": {
-      "kind": "archive",
-      "version": "2.11.0",
-      "url": "https://github.com/libexpat/libexpat/releases/download/R_2_11_0/expat-2.11.0.tar.xz",
-      "sha256": "61e7614b602201c28a189dafee78f5bceaee192bbde46a930752ff09cf5542fa",
-      "provenance": "Fork addition: fontconfig's XML parser for the android libass. Hashed the complete expat-2.11.0.tar.xz downloaded on 2026-12-17 from the libexpat/libexpat GitHub release R_2_11_0, whose tag dereferences to commit bbdb35e85b68284cb20ad8876c56e9b80175babb (git ls-remote). TODO(provenance): check the release's detached signature (expat-2.11.0.tar.xz.asc) before the next bump.",
-      "platforms": ["android"],
-      "overrides": {}
     },
     "dav1d": {
       "kind": "git",
@@ -149,7 +177,10 @@
       "ref": "1.5.4",
       "commit": "54706fc6bc0cdecab7e9593974a4039cc038fca7",
       "provenance": "Official VideoLAN GitLab tag record 1.5.4 dereferences to this root commit; upstream's own GitHub mirror (videolan/dav1d, not a fork) reports the same annotated tag object 191bdda98ec3c68137754dc97da1db34043d7cd4 dereferencing to that same commit. The tag is annotated by the dav1d maintainers but not GPG-verified by GitHub; the two independent remotes agreeing on the tag object and root commit is the pinning evidence. The mirror is consulted only after the primary fails, and the commit pin is verified identically either way. Shared by android and linux since android moved up from 1.5.3.",
-      "platforms": ["android", "linux"],
+      "platforms": [
+        "android",
+        "linux"
+      ],
       "overrides": {}
     },
     "shaderc": {
@@ -159,37 +190,47 @@
       "ref": "v2024.4",
       "commit": "caa54d9779d5605aca4e1a0c0c962a3d8f4aeb31",
       "provenance": "Official GitHub annotated tag object 3cd72062f297df05e6a042f2616c42bc8956c326 dereferences to this root commit; its DEPS file pins synchronized dependencies by full commit.",
-      "platforms": ["linux"],
+      "platforms": [
+        "linux"
+      ],
       "overrides": {}
     },
     "freetype": {
       "kind": "git",
-      "version": "2.14.1",
-      "url": "https://gitlab.freedesktop.org/freetype/freetype",
-      "ref": "VER-2-14-1",
-      "commit": "526ec5c47b9ebccc4754c85ac0c0cdf7c85a5e9b",
-      "provenance": "Official freedesktop GitLab annotated tag object 3bd82b5f543bc84ccf2b1d0cdb63b95218099ee6 (VER-2-14-1) dereferences to this root commit; the pinned version is carried over from libmpv-android's depinfo.",
-      "platforms": ["android"],
+      "version": "2.15.0",
+      "url": "https://github.com/freetype/freetype",
+      "mirror": "https://gitlab.freedesktop.org/freetype/freetype.git",
+      "ref": "VER-2-15-0",
+      "commit": "37515cf56ba3349656049edbed89ffc6f6466f2d",
+      "provenance": "FreeType's GitHub mirror and the freedesktop GitLab agree on the annotated tag object 631ee12ce7693c9ba9ea33f0235da99218045420 (VER-2-15-0) and on this commit it dereferences to (resolved 2026-12-23 with `git ls-remote`). 2.15.0 fixes the heap write of the TrueType SHZ instruction (CVE-2026-10701), CVE-2026-50811 and CVE-2026-95512, which 2.14.3 still has; libass measures glyphs with their font's bytecode, so a font inside a video file reaches the first. Apple builds it here for that reason: the newest mpvkit/libass-build (0.17.5) ships 2.14.3. Go back to its libfreetype prebuilt once a release carries 2.15.0 or later.",
+      "platforms": [
+        "apple",
+        "android"
+      ],
       "overrides": {}
     },
     "fribidi": {
       "kind": "git",
-      "version": "1.0.16",
+      "version": "1.0.18",
       "url": "https://github.com/fribidi/fribidi",
-      "ref": "v1.0.16",
-      "commit": "68162babff4f39c4e2dc164a5e825af93bda9983",
-      "provenance": "Official fribidi GitHub annotated tag object 9123b467f080c7ea15509bd7cbd457817544a7e1 (v1.0.16) dereferences to this root commit; the pinned version is carried over from libmpv-android's depinfo.",
-      "platforms": ["android"],
+      "ref": "v1.0.18",
+      "commit": "15393e4937aa95bcf865d92143735746aeb654fa",
+      "provenance": "Official fribidi GitHub annotated tag object 53ea4b3a5e8220b47eadb833f5c8fad4bfc0bf2b (v1.0.18) dereferences to this root commit (resolved 2026-12-23 with `git ls-remote`). 1.0.17 and 1.0.18 fix an integer overflow in the run pool on 32-bit platforms, quadratic running times and unchecked allocations.",
+      "platforms": [
+        "android"
+      ],
       "overrides": {}
     },
     "harfbuzz": {
       "kind": "git",
-      "version": "12.3.2",
+      "version": "15.2.0",
       "url": "https://github.com/harfbuzz/harfbuzz",
-      "ref": "12.3.2",
-      "commit": "b42511e071162fe76102f613a6ccc009726c99af",
-      "provenance": "Official harfbuzz GitHub annotated tag object bf8ab7cd50cbcbcb2fd9021a3269d788991185f6 (12.3.2) dereferences to this root commit; the pinned version is carried over from libmpv-android's depinfo.",
-      "platforms": ["android"],
+      "ref": "15.2.0",
+      "commit": "ed51d202cfd0c29372d3ee056eb0dc715688a410",
+      "provenance": "Official harfbuzz GitHub annotated tag object c2bc661cece7bfa8196d0e6e82902379e3ce321f (15.2.0) dereferences to this root commit (resolved 2026-12-23 with `git ls-remote`). Later than the overflow fixes for the Arabic stch feature (CVE-2026-4699) and for hb_buffer_add_utf*'s context (GHSA-q4gc-p4hh-3765).",
+      "platforms": [
+        "android"
+      ],
       "overrides": {}
     },
     "lua": {
@@ -199,22 +240,28 @@
       "mirror": "https://sources.buildroot.net/lua/lua-5.2.4.tar.gz",
       "sha256": "b9e2e4aad6789b3b63a056d442f7b39f0ecfca3ae0f1fc0ae4e9614401b69f4b",
       "provenance": "Hashed the complete archive fetched from upstream lua.org over https on 2026-09-01; the digest equals lua.org's long-published 5.2.4 checksum. libmpv-android pinned the same version over plain http without a hash. The mirror is Buildroot's source backup site, added 2026-11-05 after connections to www.lua.org timed out on android build legs of four CI and publish runs that day; it served the archive with this same digest that day. lua.org keeps no standing mirror (its PUC-Rio mirror is only brought up while lua.org is unreachable). The mirror is consulted only after the primary fails, and the sha256 pin is verified identically either way.",
-      "platforms": ["android"],
+      "platforms": [
+        "android"
+      ],
       "overrides": {}
     },
     "libunibreak": {
       "kind": "prebuilt",
-      "version": "0.17.4",
-      "url": "https://github.com/mpvkit/libass-build/releases/download/0.17.4/libunibreak-all.zip",
-      "provenance": "TODO(provenance): the apple driver has never hash-pinned this -all.zip (only the per-framework xcframework zips carry published checksums); hash the complete audited archive and add sha256 before the next version bump.",
+      "version": "0.17.5",
+      "url": "https://github.com/mpvkit/libass-build/releases/download/0.17.5/libunibreak-all.zip",
+      "sha256": "a7a9c0afa36e2301eec583e5575c30c1609357045d718565d06faf93abc56617",
+      "provenance": "mpvkit/libass-build 0.17.5 release (2026-06-24); the sha256 is that of the complete archive, downloaded 2026-12-23, and equals the digest GitHub reports for the asset. Its thin libraries cover ios, isimulator, maccatalyst, macos, tvos and tvsimulator.",
       "upstream": {
         "url": "https://github.com/adah1972/libunibreak",
         "ref": "libunibreak_6_1",
         "commit": "304585d8e2d63187507368d612c3d5fff1486368",
         "version": "6.1",
-        "provenance": "mpvkit/libass-build 0.17.4 (Sources/BuildScripts/XCFrameworkBuild/main.swift) clones this ref; a lightweight tag, resolved 2026-10-28 with git ls-remote."
+        "provenance": "mpvkit/libass-build 0.17.5 (Sources/BuildScripts/XCFrameworkBuild/main.swift) clones this ref; a lightweight tag, resolved 2026-10-28 with git ls-remote."
       },
-      "platforms": ["apple", "android"],
+      "platforms": [
+        "apple",
+        "android"
+      ],
       "overrides": {
         "android": {
           "kind": "archive",
@@ -225,48 +272,39 @@
         }
       }
     },
-    "libfreetype": {
-      "kind": "prebuilt",
-      "version": "0.17.4",
-      "url": "https://github.com/mpvkit/libass-build/releases/download/0.17.4/libfreetype-all.zip",
-      "provenance": "TODO(provenance): the apple driver has never hash-pinned this -all.zip (only the per-framework xcframework zips carry published checksums); hash the complete audited archive and add sha256 before the next version bump.",
-      "upstream": {
-        "url": "https://github.com/freetype/freetype",
-        "mirror": "https://gitlab.freedesktop.org/freetype/freetype.git",
-        "ref": "VER-2-12-1",
-        "commit": "e8ebfe988b5f57bfb9a3ecb13c70d9791bce9ecf",
-        "version": "2.12.1",
-        "provenance": "mpvkit/libass-build 0.17.4 (Sources/BuildScripts/XCFrameworkBuild/main.swift) clones this ref from FreeType's GitHub mirror; the annotated tag 4cc0dd694aacb6f452608ac290e20332938d17ec dereferences to this commit there and on the freedesktop GitLab, resolved 2026-10-28 with git ls-remote."
-      },
-      "platforms": ["apple"]
-    },
     "libfribidi": {
       "kind": "prebuilt",
-      "version": "0.17.4",
-      "url": "https://github.com/mpvkit/libass-build/releases/download/0.17.4/libfribidi-all.zip",
-      "provenance": "TODO(provenance): the apple driver has never hash-pinned this -all.zip (only the per-framework xcframework zips carry published checksums); hash the complete audited archive and add sha256 before the next version bump.",
+      "version": "0.17.5",
+      "url": "https://github.com/mpvkit/libass-build/releases/download/0.17.5/libfribidi-all.zip",
+      "sha256": "7ae8cf8c8b16a8b4ebc004f3368044d9baf8454398d18d9e8bc37964b04a2fe6",
+      "provenance": "mpvkit/libass-build 0.17.5 release (2026-06-24); the sha256 is that of the complete archive, downloaded 2026-12-23, and equals the digest GitHub reports for the asset. Its thin libraries cover ios, isimulator, maccatalyst, macos, tvos and tvsimulator.",
       "upstream": {
         "url": "https://github.com/fribidi/fribidi",
-        "ref": "v1.0.12",
-        "commit": "6428d8469e536bcbb6e12c7b79ba6659371c435a",
-        "version": "1.0.12",
-        "provenance": "mpvkit/libass-build 0.17.4 (Sources/BuildScripts/XCFrameworkBuild/main.swift) clones this ref; the annotated tag 7b381a6d68fc9d6e01bdaace427d05f92c7809c7 dereferences to this commit, resolved 2026-10-28 with git ls-remote."
+        "ref": "v1.0.16",
+        "commit": "68162babff4f39c4e2dc164a5e825af93bda9983",
+        "version": "1.0.16",
+        "provenance": "mpvkit/libass-build 0.17.5 (Sources/BuildScripts/XCFrameworkBuild/main.swift) clones this ref; the annotated tag 9123b467f080c7ea15509bd7cbd457817544a7e1 dereferences to this commit, resolved 2026-12-23 with git ls-remote."
       },
-      "platforms": ["apple"]
+      "platforms": [
+        "apple"
+      ]
     },
     "libharfbuzz": {
       "kind": "prebuilt",
-      "version": "0.17.4",
-      "url": "https://github.com/mpvkit/libass-build/releases/download/0.17.4/libharfbuzz-all.zip",
-      "provenance": "TODO(provenance): the apple driver has never hash-pinned this -all.zip (only the per-framework xcframework zips carry published checksums); hash the complete audited archive and add sha256 before the next version bump.",
+      "version": "0.17.5",
+      "url": "https://github.com/mpvkit/libass-build/releases/download/0.17.5/libharfbuzz-all.zip",
+      "sha256": "ff67179fb84a9a0f34b2ba276c4028823fecd90315cf18496be400cdfc768a3e",
+      "provenance": "mpvkit/libass-build 0.17.5 release (2026-06-24); the sha256 is that of the complete archive, downloaded 2026-12-23, and equals the digest GitHub reports for the asset. Its thin libraries cover ios, isimulator, maccatalyst, macos, tvos and tvsimulator.",
       "upstream": {
         "url": "https://github.com/harfbuzz/harfbuzz",
-        "ref": "8.1.1",
-        "commit": "1d665c2b521512cdd56964138fc601debd1f1177",
-        "version": "8.1.1",
-        "provenance": "mpvkit/libass-build 0.17.4 (Sources/BuildScripts/XCFrameworkBuild/main.swift) clones this ref; the annotated tag 6dee7ce2ffd3ec9eff0fbb9e3182edc831fe0895 dereferences to this commit, resolved 2026-10-28 with git ls-remote."
+        "ref": "14.2.0",
+        "commit": "b0ffab42d473eb380ad0fcf42730e0f1868cbc97",
+        "version": "14.2.0",
+        "provenance": "mpvkit/libass-build 0.17.5 (Sources/BuildScripts/XCFrameworkBuild/main.swift) clones this ref; the annotated tag 769abd9ad368f63d3fcdf5e69fc99a907e4da6ad dereferences to this commit, resolved 2026-12-23 with git ls-remote."
       },
-      "platforms": ["apple"]
+      "platforms": [
+        "apple"
+      ]
     },
     "libbluray": {
       "kind": "prebuilt",
@@ -286,7 +324,9 @@
         },
         "provenance": "mpvkit/libbluray-build 1.4.0 (Sources/BuildScripts/XCFrameworkBuild/main.swift) clones this ref recursively and builds with -Dembed_udfread=true; the annotated tag 0852c0eac309d435f4334baf168620fece742359 dereferences to this commit, whose contrib/libudfread gitlink is libudfread 1.2.0 (annotated tag 4469d721d7a192cccaff817b187eafc6c27238c6), resolved 2026-10-28 with git ls-remote and git ls-tree."
       },
-      "platforms": ["apple"]
+      "platforms": [
+        "apple"
+      ]
     },
     "openssl": {
       "kind": "git",
@@ -295,7 +335,11 @@
       "ref": "openssl-4.0.4",
       "commit": "17b1bb350226597ba99c8670164dc63576f0d715",
       "provenance": "TLS backend of ffmpeg on apple, windows and android, one release on all three; linux's ffmpeg uses GnuTLS. Apple: built here since 4.0.4, replacing mpvkit/openssl-build 3.3.5, whose 3.3 line is past its end of life. Windows: winbuild pins an unreleased master snapshot (d8bf6cdd, 4.1.0-dev); since openssl/openssl 4a08aa1346 added the SLH-DSA TLS 1.3 schemes, its default ClientHello offers 34 signature algorithms, and LibreSSL servers answer more than 32 with a decode_error alert, so playback from them failed (edde746/plezy#2604). 4.0.4 offers 22, as 4.0.3 did (4.0.4 leaves the sigalg table in ssl/t1_lib.c unchanged). Android: replaces mbedTLS 3.6.5 (edde746/plezy#2643). On a 32-bit Fire TV Stick 4K Max core the libavformat HTTPS read path cost 31.8 cycles/byte with mbedTLS, which offers ChaCha20-Poly1305 first and so gets it from servers that honor client order, and 24.5 when AES-256-GCM is forced, since its GCM runs one 16-byte block per call; OpenSSL's Armv8 assembly negotiates AES-256-GCM at 9.2. Official openssl/openssl GitHub annotated tag object 62a68575038f2bbf1483b4f692ba88021a918b87 (openssl-4.0.4, tagged by openssl-machine 2026-12-01) dereferences to this commit; GitHub does not know the signing key, so the tag signature is unverified here. The release tarball openssl-4.0.4.tar.gz linked from openssl-library.org hashes to its published SHA-256 88224ea8adb1e1802465e2c9095decc7ab8b44b55b9bcf734745bfc2acfa4cd2, and every file in it is byte-identical to this commit's tree. Resolved 2026-12-08 from the GitHub git refs API. Its gitlinks are test-only (pyca-cryptography, krb5, gost-engine, wycheproof, tlsfuzzer, python-ecdsa, tlslite-ng, oqs-provider, cloudflare-quiche, pkcs11-provider, fuzz/corpora): the apple driver and android's download.sh clone without submodules, and winbuild with GIT_SUBMODULES \"\". 4.0.4 already carries winbuild's MinGW SIO_UDP_NETRESET workaround; winbuild's openssl-0001 patch still applies cleanly and is redundant.",
-      "platforms": ["apple", "windows", "android"],
+      "platforms": [
+        "apple",
+        "windows",
+        "android"
+      ],
       "overrides": {}
     },
     "libuavs3d": {
@@ -310,7 +354,9 @@
         "version": "1.2.1",
         "provenance": "Inferred. mpvkit/libuavs3d-build 1.2.1-fix (Sources/BuildScripts/XCFrameworkBuild/main.swift) sets pullLatestVersion and so clones the master tip of its build day, 2026-07-25 (its tag commit's date); this commit has been master's tip since 2025-12-13 and still was on 2026-10-28 (git ls-remote). The archive does not name it: the VERSION_SHA1 compiled into libuavs3d.a, 51f936c182afae3d58da9aa4871ad8a439db4494, is a libuavs3d-build commit, the repository version.sh found around the build directory."
       },
-      "platforms": ["apple"]
+      "platforms": [
+        "apple"
+      ]
     },
     "libdovi": {
       "kind": "prebuilt",
@@ -324,7 +370,10 @@
         "version": "3.3.2",
         "provenance": "mpvkit/libdovi-build 3.3.2 (Sources/BuildScripts/XCFrameworkBuild/main.swift) clones this ref and builds dolby_vision with its capi feature; a lightweight tag, resolved 2026-10-28 with git ls-remote. Its crates are the ones dolby_vision/Cargo.lock pins."
       },
-      "platforms": ["apple", "android"],
+      "platforms": [
+        "apple",
+        "android"
+      ],
       "overrides": {
         "android": {
           "kind": "git",
@@ -370,7 +419,9 @@
         },
         "provenance": "mpvkit/moltenvk-build 1.4.1 (Sources/BuildScripts/XCFrameworkBuild/main.swift) clones this ref, a lightweight tag resolved 2026-10-28 with git ls-remote, and runs its fetchDependencies, which checks out the vendored trees at the commits in ExternalRevisions/<name>_repo_revision. libMoltenVK.a links SPIRV-Cross and SPIRV-Tools (its symbols are in the archive); Vulkan-Tools and Volk, which fetchDependencies also fetches, serve only the Cube demo."
       },
-      "platforms": ["apple"]
+      "platforms": [
+        "apple"
+      ]
     },
     "libshaderc": {
       "kind": "prebuilt",
@@ -398,7 +449,9 @@
         },
         "provenance": "mpvkit/libshaderc-build 2025.5.0 (Sources/BuildScripts/XCFrameworkBuild/main.swift) clones this ref and runs utils/git-sync-deps, which checks out the vendored trees at the commits DEPS pins; the annotated tag bca2fa0bf0242340440d54f8d8e05c5dd2fafcea dereferences to this commit, resolved 2026-10-28 with git ls-remote. DEPS' abseil, effcee, googletest and re2 serve shaderc's tests, which the build skips (-DSHADERC_SKIP_TESTS=ON)."
       },
-      "platforms": ["apple"]
+      "platforms": [
+        "apple"
+      ]
     },
     "lcms2": {
       "kind": "prebuilt",
@@ -412,45 +465,52 @@
         "version": "2.17",
         "provenance": "mpvkit/lcms2-build 2.17.0 (Sources/BuildScripts/XCFrameworkBuild/main.swift) clones this ref; a lightweight tag, resolved 2026-10-28 with git ls-remote."
       },
-      "platforms": ["apple"]
+      "platforms": [
+        "apple"
+      ]
     },
     "libplacebo": {
       "kind": "prebuilt",
-      "version": "7.351.0-2512",
-      "url": "https://github.com/mpvkit/libplacebo-build/releases/download/7.351.0-2512/libplacebo-all.zip",
-      "provenance": "TODO(provenance): the apple driver has never hash-pinned this -all.zip (only the per-framework xcframework zips carry published checksums); hash the complete audited archive and add sha256 before the next version bump.",
+      "version": "7.387.0",
+      "url": "https://github.com/mpvkit/libplacebo-build/releases/download/7.387.0/libplacebo-all.zip",
+      "sha256": "e7aab05b1d6d9eb68365151186ba5c37f3a601302148ba476b8a195e73088c06",
+      "provenance": "Upstream mpvkit/libplacebo-build 7.387.0 release (tag commit 2f22551f61c57ec117b020c545127739939c5f6b, 2026-12-14); hashed the complete archive on 2026-12-23, equal to the digest GitHub's release API reports for the asset. The minimum of the mpv pin (upstream ad5877eda). Package.swift's Libplacebo target takes the same release's Libplacebo.xcframework.zip, whose checksum is the one its Libplacebo.xcframework.checksum.txt publishes. Unlike the source builds of the other groups it carries none of patches/libplacebo: they are OpenGL fixes, and Apple renders through Vulkan (MoltenVK) or AVFoundation.",
       "upstream": {
         "url": "https://github.com/haasn/libplacebo",
         "mirror": "https://code.videolan.org/videolan/libplacebo.git",
-        "ref": "v7.351.0",
-        "commit": "3188549fba13bbdf3a5a98de2a38c2e71f04e21e",
-        "version": "7.351.0",
+        "ref": "v7.387.0",
+        "commit": "275f7dea27924cdd34ab2e6c20e448b6bc4fab65",
+        "version": "7.387.0",
         "vendored": {
           "3rdparty/Vulkan-Headers": {
             "url": "https://github.com/KhronosGroup/Vulkan-Headers",
-            "commit": "cacef3039d277c448c89336290ec3937270b0996"
+            "commit": "74d8a6cb930c68ef617b202c3ff3c59d919e086b"
           },
           "3rdparty/fast_float": {
             "url": "https://github.com/fastfloat/fast_float.git",
-            "commit": "1bf70101536d37fa9954cc4f03fd0903d045a9f3"
+            "commit": "97b54ca9e75f5303507699d27c6b4f4efe4641a1"
           },
           "3rdparty/glad": {
             "url": "https://github.com/Dav1dde/glad",
             "commit": "73db193f853e2ee079bf3ca8a64aa2eaf6459043"
           }
         },
-        "provenance": "mpvkit/libplacebo-build 7.351.0-2512 (Sources/BuildScripts/XCFrameworkBuild/main.swift) clones this ref recursively; the annotated tag 98c1416e95b21cd767b84ac9ee430ccadf263ff6 dereferences to this commit on haasn/libplacebo and on code.videolan.org, resolved 2026-10-28 with git ls-remote. The vendored trees are its gitlinks (git ls-tree); its jinja and markupsafe gitlinks only run at build time."
+        "provenance": "mpvkit/libplacebo-build 7.387.0 (Sources/BuildScripts/XCFrameworkBuild/main.swift) clones this ref and updates its submodules recursively; the annotated tag 451d8ea5661c868562725e6500deda7fdd4e9a1e dereferences to this commit on haasn/libplacebo and on code.videolan.org, resolved 2026-12-23. The vendored trees are its gitlinks (git ls-tree); its jinja and markupsafe gitlinks only run at build time."
       },
-      "platforms": ["apple", "linux", "android"],
+      "platforms": [
+        "apple",
+        "linux",
+        "android"
+      ],
       "overrides": {
         "android": {
           "kind": "git",
-          "version": "7.360.1",
+          "version": "7.387.0",
           "url": "https://code.videolan.org/videolan/libplacebo.git",
           "mirror": "https://github.com/haasn/libplacebo.git",
-          "ref": "v7.360.1",
-          "commit": "cee9b076f2c63104ccfd497fa79c39a867293ec4",
-          "provenance": "Official VideoLAN GitLab annotated tag object 719cc95244a1f1d648dd72459822e026e6530f22 (v7.360.1, PGP-signed by llyyr) dereferences to this root commit; upstream's own author repository (haasn/libplacebo, not a fork) reports the same tag object and commit. Its gitlinks are identical to v7.360.0's, which the android driver already cloned recursively. Ships the OpenGL sync-object leak fix (upstream c93aa134) the android series used to carry."
+          "ref": "v7.387.0",
+          "commit": "275f7dea27924cdd34ab2e6c20e448b6bc4fab65",
+          "provenance": "The linux override's pin and evidence; moved from 7.360.1 on 2026-12-23 with the mpv pin, which needs 7.387.0."
         },
         "linux": {
           "kind": "git",
@@ -459,7 +519,7 @@
           "mirror": "https://github.com/haasn/libplacebo.git",
           "ref": "v7.387.0",
           "commit": "275f7dea27924cdd34ab2e6c20e448b6bc4fab65",
-          "provenance": "Official VideoLAN GitLab annotated tag object 451d8ea5661c868562725e6500deda7fdd4e9a1e (v7.387.0, tagged by llyyr) dereferences to this root commit; haasn/libplacebo reports the same tag object and commit (both resolved 2026-12-09 with `git ls-remote`). Against v7.360.1 only the 3rdparty/Vulkan-Headers gitlink moved, which this vulkan-disabled build clones but never compiles. The minimum of the linux mpv pin (upstream ad5877eda). The two fixes the render API's gpu-next backend needs on OpenGL, which no release has yet, are in series.linux. The mirror is consulted only after the primary fails, and the commit pin is verified identically either way."
+          "provenance": "Official VideoLAN GitLab annotated tag object 451d8ea5661c868562725e6500deda7fdd4e9a1e (v7.387.0, tagged by llyyr) dereferences to this root commit; haasn/libplacebo reports the same tag object and commit (both resolved 2026-12-09 with `git ls-remote`). Against v7.360.1 only the 3rdparty/Vulkan-Headers gitlink moved, which this vulkan-disabled build clones but never compiles. The minimum of the mpv pin (upstream ad5877eda). The two OpenGL fixes gpu-next needs, which no release has yet, are in the android and linux series. The mirror is consulted only after the primary fails, and the commit pin is verified identically either way."
         }
       }
     },
@@ -476,7 +536,9 @@
         "version": "1.5.3",
         "provenance": "edde746/libdav1d-build 1.5.3-neon (Sources/BuildScripts/XCFrameworkBuild/main.swift) clones this ref and applies no patches; the annotated tag 0664c109d1b85503bc32bf89920f951cacf5702e dereferences to this commit on GitHub and on code.videolan.org, resolved 2026-10-28 with git ls-remote."
       },
-      "platforms": ["apple"]
+      "platforms": [
+        "apple"
+      ]
     },
     "libuchardet": {
       "kind": "prebuilt",
@@ -490,7 +552,9 @@
         "version": "0.0.8",
         "provenance": "mpvkit/libuchardet-build 0.0.8-xcode (Sources/BuildScripts/XCFrameworkBuild/main.swift) clones this ref; the annotated tag 3ac6d310b4592afd5e1f0da578216495d96ce735 dereferences to this commit, resolved 2026-10-28 with git ls-remote."
       },
-      "platforms": ["apple"]
+      "platforms": [
+        "apple"
+      ]
     },
     "libluajit": {
       "kind": "prebuilt",
@@ -503,7 +567,9 @@
         "version": "2.1.1762795099",
         "provenance": "mpvkit/libluajit-build 2.1.0-xcode (Sources/BuildScripts/XCFrameworkBuild/main.swift) clones the tip of branch v2.1, which has moved since. The archive's luajit.h reads LuaJIT 2.1.1762795099, and a LuaJIT version's last part is the committer time of its commit: 1762795099 (2025-11-10T17:18:19Z) is this commit's, fetched 2026-10-28."
       },
-      "platforms": ["apple"]
+      "platforms": [
+        "apple"
+      ]
     },
     "spatialaudiobridge": {
       "kind": "git",
@@ -512,7 +578,9 @@
       "ref": "f0d376a8de4ef3dccb21ad66f45dad734f6b8809",
       "commit": "f0d376a8de4ef3dccb21ad66f45dad734f6b8809",
       "provenance": "Source of 2.0.0. The annotated tag 2.0.0 (object 20e21ddae92836354d78634b491be041a4f0150d, by the release workflow) dereferences to 61ed9b602b0736954d34288aa635731a67217a59, a release-only commit whose sole parent is this commit and which changes only Package.swift, to download the prebuilt core; this pin builds the core from source instead. Resolved 2026-10-17 with `git ls-remote https://github.com/kristofferR/SpatialAudioBridge 'refs/tags/2.0.0*'`. Cargo.lock and the dependencies in Cargo.toml are unchanged since 1.6.1: the lock pins both decoder repositories by commit and every crate by checksum. Built with Rust 1.99.0.",
-      "platforms": ["apple"]
+      "platforms": [
+        "apple"
+      ]
     }
   }
 }

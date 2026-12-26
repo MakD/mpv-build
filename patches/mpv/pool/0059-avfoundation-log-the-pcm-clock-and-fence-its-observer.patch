@@ -1,0 +1,352 @@
+ao_avfoundation: keep the audio of an automatic flush, log the PCM clock and
+fence its observer
+
+A stalled PCM sink's log said nothing about the clock: nothing watched
+the synchronizer's rate or the renderer's status and error (plezy#3384).
+A rate observer now logs every change at verbose with the clock's time,
+the sink's state and the renderer's status and error, and warns when the
+clock stands under a sink the core has playing. It changes nothing: the
+rate also drops without the driver (the header names an interruption),
+and running the clock again is the player's call, by its pause and
+resume, not the output's. The automatic flush handler logs the same
+state and the time the renderer flushed from.
+
+The system empties the renderer when the route or the spatial mode changes.
+The audio it held, about 0.4 s on a Mac and up to 1.7 s elsewhere, was lost:
+the core had handed it over, so what followed played that much early, and
+every further change added to it (four switches of the output device: 1.47 s).
+The sink now keeps the buffers the renderer has not played. It empties the
+renderer (audio may have been queued since the flush), gives it those buffers
+again with their old timestamps, the one that is playing without the part the
+clock has passed, and leaves the clock and end_time_av alone, as WebKit's
+SourceBufferPrivate::reenqueSamples() does. Over ten flushes on a Mac the flush
+time was the clock's time at the flush, and the notification came up to 50 ms
+later: that part is not played. A paused sink, and one past its last read, get
+their audio back too, and so set_pause() has no stopped sink to start again.
+
+The system posts these notifications on any thread, also while uninit()
+frees the AO, and the handlers dereferenced it before they reached the
+queue. Each now goes to the AO's queue, which the observer keeps, and
+finds the AO there; uninit() unregisters and clears it on the queue
+before it releases anything, so late work finds none. Nothing blocks the
+posting thread on the queue any more.
+
+stop() returns at once when start() has not run since the last stop():
+every seek resets the output, however many come before a start, and each
+made a rate request and a flush of an empty renderer. A sink that reached
+EOF still stops, as its clock plays out what it holds.
+
+test_ao_avfoundation_pcm_clock.sh: after an automatic flush the renderer holds
+every sample from the clock's time to the end of what was queued, once and at
+its old time, playing, paused and at EOF; a rate set to 0 from outside the
+driver under a playing sink stays 0 until the player pauses and resumes,
+a reset after EOF stops the clock, and a notification that reaches the
+observer after uninit() finds no AO.
+
+diff --git a/audio/out/ao_avfoundation.m b/audio/out/ao_avfoundation.m
+index c6cb723b3d..db36fccbb8 100644
+--- a/audio/out/ao_avfoundation.m
++++ b/audio/out/ao_avfoundation.m
+@@ -35,10 +35,18 @@
+ #import <CoreMedia/CoreMedia.h>
+ 
+ 
++// The PCM sink's system notifications. They are posted on any thread, also
++// while uninit() frees the AO: each goes to the AO's queue, which this object
++// keeps, and finds the AO there, or NULL once uninit() invalidated it.
+ @interface AVObserver : NSObject {
+     struct ao *ao;
++    dispatch_queue_t queue;
++    NSMutableArray *tokens;
+ }
+-- (void)handleRestartNotification:(NSNotification*)notification;
++- (instancetype)initWithAO:(struct ao*)_ao queue:(dispatch_queue_t)_queue;
++- (void)observe:(NSNotificationName)name object:(id)object
++        handler:(void (*)(struct ao *ao, NSNotification *notification))handler;
++- (void)invalidate;
+ @end
+ 
+ @interface AVPLoader : NSObject <AVAssetResourceLoaderDelegate> {
+@@ -64,6 +72,12 @@ struct priv {
+     // Whether the core has the PCM sink running, for the restart a system
+     // notification asks for: from start() to stop() or EOF in feed().
+     bool pcm_started;
++    // The clock may run or the renderer hold audio: from start() until
++    // stop(), which has nothing to undo without it.
++    bool pcm_live;
++    // The CMSampleBufferRefs the renderer was given and has not played to the
++    // end, oldest first: a flush of the system's gets them again.
++    NSMutableArray *pcm_queued;
+ 
+     // Compressed AC3/EAC3 sink. The raw elementary stream is served to an
+     // AVPlayer through an AVAssetResourceLoader; the system's own Dolby
+@@ -806,6 +820,54 @@ static void pcm_set_feeding(struct ao *ao, bool enabled)
+ }
+ #endif  // TARGET_OS_OSX
+ 
++// Forget the audio that ended before now, the clock's time.
++static void pcm_drop_played(struct priv *p, CMTime now)
++{
++    NSUInteger played = 0;
++    for (id object in p->pcm_queued) {
++        CMSampleBufferRef buffer = (CMSampleBufferRef)object;
++        CMTime end = CMTimeAdd(CMSampleBufferGetPresentationTimeStamp(buffer),
++                               CMSampleBufferGetDuration(buffer));
++        if (CMTimeCompare(end, now) > 0)
++            break;
++        played++;
++    }
++    [p->pcm_queued removeObjectsInRange:NSMakeRange(0, played)];
++}
++
++// Empty the renderer and give it the audio that is still to play again, each
++// sample at the time it had: the clock and mpv's idea of what is queued stay
++// right. The buffer that is playing goes back without what is already past.
++static void pcm_requeue(struct ao *ao)
++{
++    struct priv *p = ao->priv;
++
++    [p->renderer flush];
++    CMTime now = [p->synchronizer currentTime];
++    pcm_drop_played(p, now);
++    if (!p->pcm_queued.count)
++        return;
++
++    CMSampleBufferRef first = (CMSampleBufferRef)p->pcm_queued[0];
++    CMTime past = CMTimeSubtract(now, CMSampleBufferGetPresentationTimeStamp(first));
++    if (CMTimeCompare(past, kCMTimeZero) > 0) {
++        CFIndex skip = CMTimeConvertScale(past, ao->samplerate,
++                                          kCMTimeRoundingMethod_RoundTowardPositiveInfinity).value;
++        CFIndex left = CMSampleBufferGetNumSamples(first) - skip;
++        CMSampleBufferRef rest = NULL;
++        if (left > 0 && CMSampleBufferCopySampleBufferForRange(
++                NULL, first, CFRangeMake(skip, left), &rest) == noErr)
++        {
++            p->pcm_queued[0] = (id)rest;
++            CFRelease(rest);
++        } else {
++            [p->pcm_queued removeObjectAtIndex:0];
++        }
++    }
++    for (id buffer in p->pcm_queued)
++        [p->renderer enqueueSampleBuffer:(CMSampleBufferRef)buffer];
++}
++
+ static void feed(struct ao *ao)
+ {
+     struct priv *p = ao->priv;
+@@ -885,6 +947,8 @@ static void feed(struct ao *ao)
+     }
+ 
+     [p->renderer enqueueSampleBuffer:sample_buffer];
++    pcm_drop_played(p, [p->synchronizer currentTime]);
++    [p->pcm_queued addObject:(id)sample_buffer];
+ 
+     time_delta = CMTimeGetNanoseconds(CMTimeMake(real_sample_count, samplerate));
+     p->end_time_av = end_time_av + time_delta;
+@@ -939,6 +1003,7 @@ static void start_queue(struct ao *ao)
+     }
+ 
+     p->pcm_started = true;
++    p->pcm_live = true;
+     // The clock never runs over an empty renderer: the first audio goes in
+     // while it stands, and it starts at that audio's timestamp. The
+     // synchronizer applies a rate asynchronously, so the time goes with the
+@@ -963,12 +1028,17 @@ static void stop_queue(struct ao *ao)
+         return;
+     }
+ 
++    // Every seek resets the output, however many come before a start.
++    if (!p->pcm_live)
++        return;
+     [p->renderer stopRequestingMediaData];
++    p->pcm_started = false;
++    p->pcm_live = false;
+     // The clock stops before the renderer empties, as start_queue() fills it
+     // before the clock runs.
+     [p->synchronizer setRate:0];
+     [p->renderer flush];
+-    p->pcm_started = false;
++    [p->pcm_queued removeAllObjects];
+ #if TARGET_OS_OSX
+     // A frozen clock never drains the queue, so leave nothing scheduled;
+     // start_queue() turns feeding back on.
+@@ -1025,10 +1095,6 @@ static bool set_pause(struct ao *ao, bool paused)
+         p->paused = paused;
+         if (p->spdif) {
+             avp_set_pause(ao, paused);
+-        } else if (!paused && !p->pcm_started) {
+-            // A restart notification stopped the sink while it was paused
+-            // (handleRestartNotification), so resuming starts it afresh.
+-            start_queue(ao);
+         } else if (paused) {
+             [p->renderer stopRequestingMediaData];
+             [p->synchronizer setRate:0];
+@@ -1098,40 +1164,98 @@ static int control(struct ao *ao, enum aocontrol cmd, void *arg)
+     }
+ }
+ 
++// What the next report of a stalled PCM sink needs: the clock's rate and time
++// and whether the renderer failed. On p->queue.
++static void pcm_log_state(struct ao *ao)
++{
++    struct priv *p = ao->priv;
++    NSError *error = p->renderer.error;
++    MP_VERBOSE(ao, "clock rate %.2f at %.3f s, sink %s, renderer status %ld%s%s\n",
++               p->synchronizer.rate,
++               CMTimeGetSeconds([p->synchronizer currentTime]),
++               !p->pcm_started ? "stopped" : p->paused ? "paused" : "playing",
++               (long)p->renderer.status, error ? ": " : "",
++               error ? error.description.UTF8String : "");
++}
++
++// The system flushed the renderer (a new route or spatial mode), or asks for
++// a flush to match a new output configuration. On p->queue, some 50 ms after
++// it happened: the clock ran on meanwhile, and feed() may have queued audio
++// behind the gap, so the renderer is emptied again before it gets back what is
++// still to play. A flush time ahead of the clock changes nothing: the audio
++// before it was still in the renderer, and is given back too.
++//
++// The rate is left alone: the clock runs on through an automatic flush, and a
++// rate change is one more thing the renderer may flush on (the header).
++// Only a sink that plays asks for more audio. Paused, or past EOF, there is
++// none to read: the renderer would stay ready and call feed() again at once.
++static void pcm_flushed(struct ao *ao, NSNotification *notification)
++{
++    struct priv *p = ao->priv;
++
++    if (!p->pcm_live)
++        return;
++    char *name = cfstr_get_cstr((CFStringRef)notification.name);
++    NSValue *flush_time = notification.userInfo[AVSampleBufferAudioRendererFlushTimeKey];
++    MP_VERBOSE(ao, "%s, flushed from %.3f s\n", name,
++               flush_time ? CMTimeGetSeconds(flush_time.CMTimeValue) : NAN);
++    talloc_free(name);
++    pcm_log_state(ao);
++
++    pcm_requeue(ao);
++    MP_VERBOSE(ao, "%d buffers queued again\n", (int)p->pcm_queued.count);
++    if (p->pcm_started && !p->paused)
++        pcm_arm_feeding(ao);
++}
++
++// The clock's rate changed. On p->queue, after the driver call that changed
++// it, if the driver did. Only logged: the rate also drops without the driver
++// (the header names an interruption), and then it is not the output's to
++// run the clock again before the player has paused or resumed it.
++static void pcm_rate_changed(struct ao *ao, NSNotification *notification)
++{
++    struct priv *p = ao->priv;
++    pcm_log_state(ao);
++    if (p->pcm_started && !p->paused && p->synchronizer.rate == 0)
++        MP_WARN(ao, "the clock stopped under a playing sink\n");
++}
++
+ @implementation AVObserver
+-- (instancetype)initWithAO:(struct ao*)_ao {
++- (instancetype)initWithAO:(struct ao*)_ao queue:(dispatch_queue_t)_queue {
+     self = [super init];
+     if (self) {
+         ao = _ao;
++        queue = _queue;
++        dispatch_retain(queue);
++        tokens = [[NSMutableArray alloc] init];
+     }
+     return self;
+ }
+-- (void)handleRestartNotification:(NSNotification*)notification {
+-    struct priv *p = ao->priv;
+-
+-    char *name = cfstr_get_cstr((CFStringRef)notification.name);
+-    MP_WARN(ao, "restarting due to system notification; this will cause desync\n");
+-    MP_VERBOSE(ao, "notification name: %s\n", name);
+-    talloc_free(name);
+-
+-    // A running sink is fed again from the clock's current time, and the rate
+-    // is left alone: the clock keeps running through an automatic flush, and
+-    // a rate change is one more thing the renderer may flush on (the header).
+-    // The flush is the one the header asks for, serialized with feed().
+-    // A sink the core paused, or that reached EOF, has nothing to read: fed,
+-    // the renderer would stay ready and call feed() again at once, spinning a
+-    // core until playback resumed. It stops; a paused sink starts again on
+-    // resume (set_pause()), a stopped one when the core starts it.
+-    dispatch_sync(p->queue, ^{
+-        if (p->pcm_started && !p->paused) {
+-            [p->renderer flush];
+-            p->end_time_av = -1;
+-            pcm_arm_feeding(ao);
+-        } else {
+-            stop_queue(ao);
+-        }
++- (void)observe:(NSNotificationName)name object:(id)object
++        handler:(void (*)(struct ao *ao, NSNotification *notification))handler {
++    id token = [[NSNotificationCenter defaultCenter] addObserverForName:name object:object queue:nil
++                                                             usingBlock:^(NSNotification *notification) {
++        dispatch_async(queue, ^{
++            if (ao)
++                handler(ao, notification);
++        });
++    }];
++    [tokens addObject:token];
++}
++// Off p->queue. No handler runs for the AO once this returns.
++- (void)invalidate {
++    for (id token in tokens)
++        [[NSNotificationCenter defaultCenter] removeObserver:token];
++    [tokens removeAllObjects];
++    dispatch_sync(queue, ^{
++        ao = NULL;
+     });
+ }
++- (void)dealloc {
++    [tokens release];
++    dispatch_release(queue);
++    [super dealloc];
++}
+ @end
+ 
+ @implementation AVPLoader
+@@ -1393,14 +1517,15 @@ static int init(struct ao *ao)
+     // AVSampleBufferAudioRenderer read ahead aggressively
+     ao->device_buffer = ao->samplerate * 2;
+ 
+-    p->observer = [[AVObserver alloc] initWithAO:ao];
+-    NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
++    p->pcm_queued = [[NSMutableArray alloc] init];
++    p->observer = [[AVObserver alloc] initWithAO:ao queue:p->queue];
+ #if HAVE_MACOS_12_FEATURES
+     if (@available(tvOS 15.0, iOS 15.0, macOS 12.0, *)) {
+-        [center addObserver:p->observer selector:@selector(handleRestartNotification:) name:AVSampleBufferAudioRendererOutputConfigurationDidChangeNotification object:p->renderer];
++        [p->observer observe:AVSampleBufferAudioRendererOutputConfigurationDidChangeNotification object:p->renderer handler:pcm_flushed];
+     }
+ #endif
+-    [center addObserver:p->observer selector:@selector(handleRestartNotification:) name:AVSampleBufferAudioRendererWasFlushedAutomaticallyNotification object:p->renderer];
++    [p->observer observe:AVSampleBufferAudioRendererWasFlushedAutomaticallyNotification object:p->renderer handler:pcm_flushed];
++    [p->observer observe:AVSampleBufferRenderSynchronizerRateDidChangeNotification object:p->synchronizer handler:pcm_rate_changed];
+ 
+     return CONTROL_OK;
+ 
+@@ -1457,6 +1582,8 @@ static void uninit(struct ao *ao)
+         [p->player release];
+         dispatch_release(p->queue);
+     } else {
++        [p->observer invalidate];
++        [p->observer release];
+         // The handler dereferences the AO, and ao_uninit() frees it as soon
+         // as this returns. Cancelling on p->queue means no handler is
+         // mid-flight and none can start afterwards. stop() above already
+@@ -1470,13 +1597,11 @@ static void uninit(struct ao *ao)
+             p->feed_timer = NULL;
+         }
+ #endif
++        [p->pcm_queued release];
+         [p->renderer release];
+         [p->synchronizer release];
+         dispatch_release(p->queue);
+         CFRelease(p->format_description);
+-
+-        [[NSNotificationCenter defaultCenter] removeObserver:p->observer];
+-        [p->observer release];
+     }
+ 
+ #if TARGET_OS_IPHONE

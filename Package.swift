@@ -89,32 +89,32 @@ let package = Package(
 
         .binaryTarget(
             name: "Libunibreak",
-            url: "https://github.com/mpvkit/libass-build/releases/download/0.17.4/Libunibreak.xcframework.zip",
-            checksum: "001087c0e927ae00f604422b539898b81eb77230ea7700597b70393cd51e946c"
+            url: "https://github.com/mpvkit/libass-build/releases/download/0.17.5/Libunibreak.xcframework.zip",
+            checksum: "940d9833cf4477d0a260d9f2b4066125bc0ff7bbc111ac3c90e774765b77a559"
         ),
 
         .binaryTarget(
             name: "Libfreetype",
-            url: "https://github.com/mpvkit/libass-build/releases/download/0.17.4/Libfreetype.xcframework.zip",
-            checksum: "f2840aba1ce35e51c0595557eee82c908dac8e32108ecc0661301c06061e051c"
+            url: "https://github.com/edde746/mpv-build/releases/download/binaries-2dc9bcb5918f/Libfreetype-0f80f166ee9e.xcframework.zip",
+            checksum: "17548d0f2a1b921b649c931ecfb779a500af3a7834874ec857242685179d8a56"
         ),
 
         .binaryTarget(
             name: "Libfribidi",
-            url: "https://github.com/mpvkit/libass-build/releases/download/0.17.4/Libfribidi.xcframework.zip",
-            checksum: "4a55513792ef7a17893875f74cc84c56f3657e8768c07a7a96f563a11dc4b743"
+            url: "https://github.com/mpvkit/libass-build/releases/download/0.17.5/Libfribidi.xcframework.zip",
+            checksum: "bc15e097b892f2f90424e4a27ba287070cc2f98a74a4da10e6d2481d15cf5ff9"
         ),
 
         .binaryTarget(
             name: "Libharfbuzz",
-            url: "https://github.com/mpvkit/libass-build/releases/download/0.17.4/Libharfbuzz.xcframework.zip",
-            checksum: "91558d8497d9d97bc11eeef8b744d104315893bfee8f17483d8002e14565f84b"
+            url: "https://github.com/mpvkit/libass-build/releases/download/0.17.5/Libharfbuzz.xcframework.zip",
+            checksum: "aa8e0b9ca0387dac74e3e93c86e34d11982bb013b28022d0e6966a8427a35b2e"
         ),
 
         .binaryTarget(
             name: "Libass",
-            url: "https://github.com/edde746/mpv-build/releases/download/binaries-80dd15672986/Libass-5eeb94544c02.xcframework.zip",
-            checksum: "b3573eaf3e3c4c979d57cd0da79e3fd0ef18cce32eeffab0748b4993d0c88b71"
+            url: "https://github.com/edde746/mpv-build/releases/download/binaries-2dc9bcb5918f/Libass-423e4cfdc15e.xcframework.zip",
+            checksum: "fed91fa8c6698da406d833afcd8a4dea20cc7e4a41030a26b2da4d5f002819f5"
         ),
 
         .binaryTarget(
@@ -125,12 +125,12 @@ let package = Package(
 
         .binaryTarget(
             name: "Libcrypto",
-            url: "https://github.com/edde746/mpv-build/releases/download/binaries-80dd15672986/Libcrypto-c20e9f0487fa.xcframework.zip",
+            url: "https://github.com/edde746/mpv-build/releases/download/binaries-2dc9bcb5918f/Libcrypto-a1fc13877ea3.xcframework.zip",
             checksum: "b1147e8ef1ce59b1cc2ff1096cec9228d74f26dc7b32d99f09e0444fd801211c"
         ),
         .binaryTarget(
             name: "Libssl",
-            url: "https://github.com/edde746/mpv-build/releases/download/binaries-80dd15672986/Libssl-c20e9f0487fa.xcframework.zip",
+            url: "https://github.com/edde746/mpv-build/releases/download/binaries-2dc9bcb5918f/Libssl-a1fc13877ea3.xcframework.zip",
             checksum: "a99b6c21e941b960e3de4008ed105319257634060996f362779ad7ecec5b0a72"
         ),
 
@@ -166,8 +166,8 @@ let package = Package(
 
         .binaryTarget(
             name: "Libplacebo",
-            url: "https://github.com/mpvkit/libplacebo-build/releases/download/7.351.0-2512/Libplacebo.xcframework.zip",
-            checksum: "3b2bd57b82549566963effadf0891a141448d9f89c7d48fca0b8f823b854bac6"
+            url: "https://github.com/mpvkit/libplacebo-build/releases/download/7.387.0/Libplacebo.xcframework.zip",
+            checksum: "91ac15e77a4c26e69234c0f5e6c727a900c157fdcb62504eb8ec2f800dde627f"
         ),
 
         .binaryTarget(
@@ -178,38 +178,38 @@ let package = Package(
 
         .binaryTarget(
             name: "Libavcodec",
-            url: "https://github.com/edde746/mpv-build/releases/download/binaries-561d7933e14d/Libavcodec-fc1f1013c3a7.xcframework.zip",
-            checksum: "9d8a31b54cc72e69d38d5ed7a8900e41c9b2cdea14a8ddfd8d62c841f37f2210"
+            url: "https://github.com/edde746/mpv-build/releases/download/binaries-2dc9bcb5918f/Libavcodec-396bbaa7b3ac.xcframework.zip",
+            checksum: "e27d4319157b51dee822af0497fed131a8a1804467ccf968ef24a8fc467c88fc"
         ),
         .binaryTarget(
             name: "Libavdevice",
-            url: "https://github.com/edde746/mpv-build/releases/download/binaries-561d7933e14d/Libavdevice-fc1f1013c3a7.xcframework.zip",
-            checksum: "3caf1713c890ba4d9b72dbbe492819ca0e3b1c77a89b14caa22b97cdf65d7ec5"
+            url: "https://github.com/edde746/mpv-build/releases/download/binaries-2dc9bcb5918f/Libavdevice-396bbaa7b3ac.xcframework.zip",
+            checksum: "6135d6cf1b43a670c2f9c06c79fc521eaeabaef39c45f46c4dd4fa6f60d7c850"
         ),
         .binaryTarget(
             name: "Libavformat",
-            url: "https://github.com/edde746/mpv-build/releases/download/binaries-561d7933e14d/Libavformat-fc1f1013c3a7.xcframework.zip",
-            checksum: "0f711d96a059df1f25cfed2910eee218915e29be060c0a70d8e2148a8821ac2f"
+            url: "https://github.com/edde746/mpv-build/releases/download/binaries-2dc9bcb5918f/Libavformat-396bbaa7b3ac.xcframework.zip",
+            checksum: "4fabcabf53b1e7048a466e8105ec11d79c35805ef529b3fbe83a5746dbc22bdc"
         ),
         .binaryTarget(
             name: "Libavfilter",
-            url: "https://github.com/edde746/mpv-build/releases/download/binaries-561d7933e14d/Libavfilter-fc1f1013c3a7.xcframework.zip",
-            checksum: "bce04cce72b0f1afd41f92a8e694cd1689ea0908e873f4fbb780a7a96cbf99bf"
+            url: "https://github.com/edde746/mpv-build/releases/download/binaries-2dc9bcb5918f/Libavfilter-396bbaa7b3ac.xcframework.zip",
+            checksum: "ec33c25d7781e400652b84a1b63a11d075cc38f8098df4fa1ff0148e55ca115a"
         ),
         .binaryTarget(
             name: "Libavutil",
-            url: "https://github.com/edde746/mpv-build/releases/download/binaries-561d7933e14d/Libavutil-fc1f1013c3a7.xcframework.zip",
-            checksum: "f183a3ff4716eef765a376820c3144e50c23d0c637d238a6e5b862dac36b64dd"
+            url: "https://github.com/edde746/mpv-build/releases/download/binaries-2dc9bcb5918f/Libavutil-396bbaa7b3ac.xcframework.zip",
+            checksum: "8431a1ee9074ba53d634ef1cd840df0f9847422e02b85a0185ae938b0c09992e"
         ),
         .binaryTarget(
             name: "Libswresample",
-            url: "https://github.com/edde746/mpv-build/releases/download/binaries-561d7933e14d/Libswresample-fc1f1013c3a7.xcframework.zip",
-            checksum: "8133007e31690cb8636bb0d20f6b9c8465d02a64424af4af99695c2dca956852"
+            url: "https://github.com/edde746/mpv-build/releases/download/binaries-2dc9bcb5918f/Libswresample-396bbaa7b3ac.xcframework.zip",
+            checksum: "a7a0e28e2931b865559e7a229bbdb363c2d9040e22c85700cd9546ab7243b746"
         ),
         .binaryTarget(
             name: "Libswscale",
-            url: "https://github.com/edde746/mpv-build/releases/download/binaries-561d7933e14d/Libswscale-fc1f1013c3a7.xcframework.zip",
-            checksum: "00b75bd28c1881e963d492c7e2e9080c5b97ecfa49358cd6a0452d870fb633d7"
+            url: "https://github.com/edde746/mpv-build/releases/download/binaries-2dc9bcb5918f/Libswscale-396bbaa7b3ac.xcframework.zip",
+            checksum: "cfe1406b13f9d30603c351502ff13def7cb428cbeeb9997981ed162a105c05e3"
         ),
 
         .binaryTarget(
@@ -226,8 +226,8 @@ let package = Package(
 
         .binaryTarget(
             name: "Libmpv",
-            url: "https://github.com/edde746/mpv-build/releases/download/binaries-80dd15672986/Libmpv-2762f088ed3e.xcframework.zip",
-            checksum: "a041af8005b4d557d5206f17e0a83db49e2661b46dbdb490190ce9e7db894451"
+            url: "https://github.com/edde746/mpv-build/releases/download/binaries-2dc9bcb5918f/Libmpv-f9aac14e07e5.xcframework.zip",
+            checksum: "6ef498bc7eeb08d6bdb70c5bfe5be353d79bb411bcd55c3b574bbc37302ad948"
         ),
         //AUTO_GENERATE_TARGETS_END//
     ]

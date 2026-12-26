@@ -1,5 +1,6 @@
 package dev.edde746.mpv.engine.jvm
 
+import dev.composedcomp.DirectCompositionWindowScope
 import dev.edde746.mpv.engine.AudioChannels
 import dev.edde746.mpv.engine.AudioState
 import dev.edde746.mpv.engine.AudioStateReconciler
@@ -10,6 +11,7 @@ import dev.edde746.mpv.engine.EngineFeatures
 import dev.edde746.mpv.engine.EngineLogger
 import dev.edde746.mpv.engine.EngineState
 import dev.edde746.mpv.engine.HardwareDecoder
+import dev.edde746.mpv.engine.LiveEnd
 import dev.edde746.mpv.engine.LoadRequest
 import dev.edde746.mpv.engine.MPV_STATS_INTERVAL_MS
 import dev.edde746.mpv.engine.MpvAmbientLighting
@@ -38,7 +40,6 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import java.awt.Window
 import java.lang.foreign.MemorySegment
 import java.lang.foreign.ValueLayout
 import java.nio.file.Files
@@ -49,6 +50,9 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
+
+/** SDR white in cd/m² (`hdr-reference-white`) where the app names none: BT.2408's, on every platform. */
+internal const val MPV_SDR_WHITE: String = "203"
 
 /**
  * [PlayerEngine] on libmpv for Windows and Linux.
@@ -104,10 +108,15 @@ public class MpvPlayerEngine internal constructor(
     private var core: MpvCore? = null
     private var stopped = false
     private var videoReady = false
-    /** Why mpv or its video output can't work (no core, no canvas, a host that failed): each [load] fails with it. */
+    /** Why mpv or its video output can't work (no core, a video host that failed): each [load] fails with it. */
     private var videoFailure: EngineError? = null
     /** A load waiting for the video output ([onVideoReady]). */
     private var pendingLoad: Load? = null
+    /** The file mpv took last, which a live reload sends again ([liveReload]). */
+    private var sentRequest: LoadRequest? = null
+    /** The reload of the live stream that ended, sent when [liveReloadNanos] comes ([runLiveReload]). */
+    private var liveReload: LiveEnd.Reload? = null
+    private var liveReloadNanos = 0L
     /** The viewer's pause: mpv's, but while the lifecycle holds for a display switch ([holdForDisplay]). */
     private var desiredPause = false
     private val pendingTracks = linkedMapOf<TrackKind, Long?>()
@@ -158,9 +167,18 @@ public class MpvPlayerEngine internal constructor(
      */
     private val audio = AudioStateReconciler(
         normalizationFilter = options.normalizationFilter,
-        codecs = { options.passthroughCodecs(audioDevice ?: core?.getString("audio-device") ?: "auto").joinToString(",") },
+        // None where mpv.conf lists its own, which stay: the app's passthrough is then never in effect.
+        codecs = {
+            if (userConfig.appWrites("audio-spdif")) {
+                options.passthroughCodecs(audioDevice ?: core?.getString("audio-device") ?: "auto").joinToString(",")
+            } else {
+                ""
+            }
+        },
         warn = { message, e -> log.w(TAG, e) { "mpv $message" } },
     ) { name, value ->
+        // The speed is the player's own; the filter, the channels and passthrough yield to mpv.conf's.
+        if (name != "speed" && !userConfig.appWrites(name)) return@AudioStateReconciler
         val rc = checkNotNull(core).setString(name, value)
         if (rc < 0) throw IllegalStateException("mpv $name=$value: ${MpvCore.errorString(rc)}")
         if (name != "speed") log.i(TAG) { "$name=${value.ifEmpty { "(none)" }}" }
@@ -194,20 +212,25 @@ public class MpvPlayerEngine internal constructor(
 
     private val thread = Thread(::run, "mpv").apply { isDaemon = true; start() }
 
-    /** Called by [MpvVideoSurface] on the UI thread until it returns true (the window's canvas exists). */
-    internal fun attach(window: Window): Boolean = host.attach(window) { post(block = ::onHostReady) }
+    /** Guards [detached]: an attach runs whole before [release] begins, or not at all. */
+    private val attachLock = Any()
+    /** [release] began: the host takes no window from then on. */
+    private var detached = false
+
+    /**
+     * Called by [MpvVideoSurface] on the window's UI thread. Does nothing once [release] began, so the host never makes
+     * native resources on a window whose engine is letting go of it.
+     */
+    internal fun attach(window: DirectCompositionWindowScope) {
+        synchronized(attachLock) {
+            if (detached) return
+            host.attach(window) { post(block = ::onHostReady) }
+        }
+    }
 
     /** Starts mpv for a [host] that needs no window (the libmpv tests' `vo=null`); [attach] does it for the UI. */
     internal fun startWithoutWindow() {
         post(block = ::onHostReady)
-    }
-
-    /**
-     * [MpvVideoSurface] found no canvas for the video in its window within [waited] (Skiko's components changed): the
-     * playback fails with that error instead of waiting forever.
-     */
-    internal fun attachTimedOut(waited: Duration) {
-        post { if (core == null) failVideo("video host: the window's canvas wasn't found within $waited") }
     }
 
     override fun load(request: LoadRequest): Long {
@@ -217,7 +240,7 @@ public class MpvPlayerEngine internal constructor(
             val next = Load(request, replaced = pendingLoad, outgoingSubtitles = pendingSubtitles.toList())
             pendingSubtitles.clear()
             update {
-                load(id)
+                load(id, request.live)
                 videoFailure?.let { fail(it) }
             }
             when {
@@ -230,7 +253,10 @@ public class MpvPlayerEngine internal constructor(
     }
 
     override fun stop() {
-        post { core?.let { logIfFailed("stop", it.command("stop")) } }
+        post {
+            update { stop() }
+            core?.let { logIfFailed("stop", it.command("stop")) }
+        }
     }
 
     override fun setPaused(paused: Boolean) {
@@ -474,12 +500,12 @@ public class MpvPlayerEngine internal constructor(
     public fun videoOutputStats(): Map<String, Any?> = host.stats()
 
     /**
-     * Where SDR video's white sits in an HDR (PQ) output, in whole cd/m² (`hdr-reference-white`), or null for mpv's
-     * 203. The desktop's own SDR white (Windows' SDR content brightness) shows SDR video as bright as the controls over
-     * it and every other window; mpv 0.41 doesn't read it itself (a later mpv's `auto` does).
+     * Where SDR video's white sits in an HDR (PQ) output, in whole cd/m² (`hdr-reference-white`), or null for
+     * 203. The desktop's own SDR white (Windows' SDR content brightness) shows SDR video as bright as the
+     * controls over it and every other window.
      */
     public fun setSdrWhite(nits: Double?) {
-        post { setAppProperty("hdr-reference-white", nits?.let { Math.round(it).toString() } ?: "auto") }
+        post { setAppProperty("hdr-reference-white", nits?.let { Math.round(it).toString() } ?: MPV_SDR_WHITE) }
     }
 
     /**
@@ -550,6 +576,7 @@ public class MpvPlayerEngine internal constructor(
 
     override fun release() {
         listener = null
+        synchronized(attachLock) { detached = true }
         post(block = ::shutdown)
     }
 
@@ -614,6 +641,7 @@ public class MpvPlayerEngine internal constructor(
                 handleEvent(c.waitEvent(waitTimeoutSeconds()))
                 if (statsWanted && System.nanoTime() >= nextStatsNanos) readStats()
                 runAudioRecovery(c)
+                runLiveReload()
             }
         }
         // What was queued behind the release never runs.
@@ -708,26 +736,32 @@ public class MpvPlayerEngine internal constructor(
      */
     private data class Load(val request: LoadRequest, val replaced: Load?, val outgoingSubtitles: List<List<String>>)
 
+    /** Sends [load] to mpv; one mpv refuses never replaced the file playing ([refuse]). */
+    private fun startLoad(load: Load) {
+        send(load.request)?.let { refuse(load, it) }
+    }
+
     /**
      * The file's values as properties ([MpvLoad]), then a plain loadfile: the files mpv opens from this one's playlist
-     * keep them. A value ([MpvLoad.refusalFailsLoad]) or loadfile mpv refuses refuses the load ([refuse]): nothing
-     * replaces the file playing. A refused playback default is only logged.
+     * keep them. A value ([MpvLoad.refusalFailsLoad]) or loadfile mpv refuses comes back as the error, and nothing
+     * replaced the file playing; null once mpv took the file. A refused playback default is only logged.
      */
-    private fun startLoad(load: Load) {
-        val c = core ?: return
-        val request = load.request
+    private fun send(request: LoadRequest): EngineError? {
+        val c = core ?: return null
+        fun refusal(what: String, rc: Int) = EngineError("$what: ${MpvCore.errorString(rc)}", kind = MpvState.errorKind(rc))
         // The decoding and cache options are written only when they change: a `hwdec` write re-creates the playing
         // file's decoder. An extra option or a line of the user's mpv.conf of the same name wins.
         val decoding = MpvLoad.decodingOptions(request.options, request.live).filter { (name, value) -> name !in options.extraOptions && c.getString(name) != value }
-        val fileValues = MpvLoad.fileProperties(request, cacheForced = userConfig["cache"] == "yes")
+        val fileValues = MpvLoad.fileProperties(request, cacheForced = userConfig["cache"] == "yes") + lifecycle.fileProperties
         val values = userConfig.yielding(decoding + fileValues) + ("http-header-fields" to MpvLoad.headerFields(request.headers))
         for ((name, value) in values) {
             val rc = c.setString(name, value)
-            if (rc < 0 && MpvLoad.refusalFailsLoad(name)) return refuse(load, name, rc)
+            if (rc < 0 && MpvLoad.refusalFailsLoad(name)) return refusal(name, rc)
             logIfFailed(name, rc)
         }
         val (rc, entry) = c.loadfile(request.url, "replace")
-        if (rc < 0) return refuse(load, "loadfile", rc)
+        if (rc < 0) return refusal("loadfile", rc)
+        sentRequest = request
         // The load sent is the latest ([load]); its file's events are told apart by the entry ([loadEntries]).
         val id = lifecycle.state.loadId
         if (entry != null) {
@@ -735,17 +769,37 @@ public class MpvPlayerEngine internal constructor(
         } else {
             log.w(TAG) { "load $id: mpv's loadfile named no playlist entry; every file event of this load is ignored" }
         }
+        return null
+    }
+
+    /** The live stream ended ([MpvLifecycle.takeLiveEnd]): its reload waits out its delay, or mpv pauses at the end. */
+    private fun onLiveEnd(end: LiveEnd) {
+        when (end) {
+            is LiveEnd.Reload -> {
+                liveReload = end
+                liveReloadNanos = System.nanoTime() + end.delayMs * 1_000_000
+            }
+            LiveEnd.Pause -> core?.setFlag("pause", true)?.let { logIfFailed("pause", it) }
+        }
+    }
+
+    /** Sends the live stream's file again once its reload's delay is over, unless something else came first. */
+    private fun runLiveReload() {
+        val due = liveReload ?: return
+        if (System.nanoTime() < liveReloadNanos) return
+        liveReload = null
+        val request = sentRequest ?: return
+        if (lifecycle.reload(due)) send(request)?.let { error -> update { fail(error) } }
     }
 
     /**
-     * mpv refused [what] of [load] with [rc]: the load fails with mpv's reason, then the load it replaced is current
-     * again ([MpvLifecycle.keepOutgoing]) with the subtitles that waited for its file, and what mpv reported of it
-     * meanwhile: its first file-loaded that answered nothing then adds those subtitles now, as that file-loaded would
-     * have. A load current again that mpv was never sent goes to mpv now: the video output is ready, as this load's
-     * send shows.
+     * mpv refused [load] with [error]: the load fails with it, then the load it replaced is current again
+     * ([MpvLifecycle.keepOutgoing]) with the subtitles that waited for its file, and what mpv reported of it meanwhile:
+     * its first file-loaded that answered nothing then adds those subtitles now, as that file-loaded would have. A load
+     * current again that mpv was never sent goes to mpv now: the video output is ready, as this load's send shows.
      */
-    private fun refuse(load: Load, what: String, rc: Int) {
-        update { fail(EngineError("$what: ${MpvCore.errorString(rc)}", kind = MpvState.errorKind(rc))) }
+    private fun refuse(load: Load, error: EngineError) {
+        update { fail(error) }
         pendingSubtitles.clear()
         pendingSubtitles += load.outgoingSubtitles
         var opened = false
@@ -880,9 +934,10 @@ public class MpvPlayerEngine internal constructor(
         }
     }
 
-    /** Applies [change] to the lifecycle (mpv thread) and publishes what is due ([emit]). */
+    /** Applies [change] to the lifecycle (mpv thread), follows a live stream's end and publishes what is due ([emit]). */
     private inline fun update(change: MpvLifecycle.() -> Unit) {
         lifecycle.change()
+        lifecycle.takeLiveEnd()?.let(::onLiveEnd)
         currentState = lifecycle.state
         emit()
     }
@@ -893,11 +948,12 @@ public class MpvPlayerEngine internal constructor(
         lifecycle.publishable()?.let { listener?.onState(it) }
     }
 
-    /** How long mpv_wait_event may block: until the next stats reading or audio reload is due, else until woken. */
+    /** How long mpv_wait_event may block: until the next stats reading, audio or live reload is due, else until woken. */
     private fun waitTimeoutSeconds(): Double {
         val stats = if (statsWanted) (nextStatsNanos - System.nanoTime()).coerceAtLeast(0) / 1e9 else null
         val audio = audioRecovery?.nextDueAt()?.let { (it - nowMillis()).coerceAtLeast(0) / 1e3 }
-        return listOfNotNull(stats, audio).minOrNull() ?: -1.0
+        val live = if (liveReload != null) (liveReloadNanos - System.nanoTime()).coerceAtLeast(0) / 1e9 else null
+        return listOfNotNull(stats, audio, live).minOrNull() ?: -1.0
     }
 
     /**
@@ -938,10 +994,13 @@ public class MpvPlayerEngine internal constructor(
         stopped = true
         released = true
         listener = null
+        // mpv's own shutdown comes without a release: no attach after it either.
+        synchronized(attachLock) { detached = true }
         val c = core
         synchronized(coreLock) { core = null }
         if (c == null) {
-            finishRelease(host.close())
+            val closed = host.close()
+            host.released().whenComplete { clean, _ -> finishRelease(closed && clean == true) }
             return
         }
         // Nothing plays on while the host lets go, however long that takes (a Linux window that doesn't draw).
@@ -949,15 +1008,15 @@ public class MpvPlayerEngine internal constructor(
         host.unbind(c)
         val closed = host.close()
         Thread({
-            var destroyed = false
+            var hostReleased: CompletableFuture<Boolean>? = null
             try {
                 // Never under a render context still on the core: libmpv needs it freed first.
                 if (host.awaitUnbound()) {
                     c.terminateDestroy()
-                    destroyed = closed
+                    hostReleased = host.released()
                 }
             } finally {
-                finishRelease(destroyed)
+                hostReleased?.whenComplete { clean, _ -> finishRelease(closed && clean == true) } ?: finishRelease(false)
             }
         }, "mpv-terminate").apply { isDaemon = true; start() }
     }
@@ -977,6 +1036,9 @@ public class MpvPlayerEngine internal constructor(
         // With no audio device that opens, mpv plays on as with ao=null; a device that played and went away is reloaded
         // ([AudioRecovery]).
         "audio-fallback-to-null" to "yes",
+        // libass's caches in MiB, half of its default: with typeset subtitles that held 94 MB more on a Steam Deck and
+        // drew no faster.
+        "sub-bitmap-max-size" to "96",
         "screenshot-directory" to options.screenshotDirectory,
         "tls-ca-file" to (options.tlsCaFile ?: SystemRoots.pemFile).toString(),
     ).apply {
@@ -1013,21 +1075,25 @@ public class MpvPlayerEngine internal constructor(
 
         /**
          * Observed properties, [MpvLifecycle]'s and the desktop's own; the index is the reply_userdata. Node properties
-         * come as their JSON text (MPV_FORMAT_STRING), which [MpvState] reads.
+         * come as their JSON text (MPV_FORMAT_STRING), which [MpvState] reads. Read first by a started core: the
+         * formats come from the bindings, whose class initializer loads libmpv, which an engine does only as it starts
+         * ([MpvCore.create]), where a libmpv that doesn't load fails the playback.
          */
-        val OBSERVED: List<Pair<String, Int>> = MpvLifecycle.DOUBLES.map { it to MpvFfi.MPV_FORMAT_DOUBLE() } +
-            MpvLifecycle.FLAGS.map { it to MpvFfi.MPV_FORMAT_FLAG() } +
-            (MpvLifecycle.TEXTS + MpvLifecycle.AUDIO_DEVICE_TEXTS).map { it to MpvFfi.MPV_FORMAT_STRING() } +
-            listOf(
-                // The output's shape, which a stretched picture takes.
-                "osd-dimensions" to MpvFfi.MPV_FORMAT_STRING(),
-                // The subtitle shown: whether the style's own place applies to it (SubtitleStyle.position).
-                "current-tracks/sub/codec" to MpvFfi.MPV_FORMAT_STRING(),
-                // The colour space mpv renders to for the display: what the display gets (HDR or SDR).
-                "video-target-params" to MpvFfi.MPV_FORMAT_STRING(),
-                // The audio output in use: `null` once mpv fell back from a device that failed (AudioRecovery).
-                "current-ao" to MpvFfi.MPV_FORMAT_STRING(),
-            )
+        val OBSERVED: List<Pair<String, Int>> by lazy {
+            MpvLifecycle.DOUBLES.map { it to MpvFfi.MPV_FORMAT_DOUBLE() } +
+                MpvLifecycle.FLAGS.map { it to MpvFfi.MPV_FORMAT_FLAG() } +
+                (MpvLifecycle.TEXTS + MpvLifecycle.AUDIO_DEVICE_TEXTS).map { it to MpvFfi.MPV_FORMAT_STRING() } +
+                listOf(
+                    // The output's shape, which a stretched picture takes.
+                    "osd-dimensions" to MpvFfi.MPV_FORMAT_STRING(),
+                    // The subtitle shown: whether the style's own place applies to it (SubtitleStyle.position).
+                    "current-tracks/sub/codec" to MpvFfi.MPV_FORMAT_STRING(),
+                    // The colour space mpv renders to for the display: what the display gets (HDR or SDR).
+                    "video-target-params" to MpvFfi.MPV_FORMAT_STRING(),
+                    // The audio output in use: `null` once mpv fell back from a device that failed (AudioRecovery).
+                    "current-ao" to MpvFfi.MPV_FORMAT_STRING(),
+                )
+        }
 
         fun num(v: Double) = String.format(Locale.ROOT, "%.3f", v)
         fun yesNo(v: Boolean) = if (v) "yes" else "no"

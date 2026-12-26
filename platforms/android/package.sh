@@ -74,7 +74,7 @@ release_dir="$root/dist/release"
 mkdir -p "$release_dir"
 
 # No libpostproc: FFmpeg 8.0 removed it upstream (the fork's AAR-era symlink
-# list predates that and would dangle against the n8.0.1 pin).
+# list predates that and would dangle against the pinned release).
 libs=(libmpv.so libavcodec.so libavdevice.so libavfilter.so libavformat.so
       libavutil.so libswresample.so libswscale.so)
 headers=(client.h render.h render_gl.h stream_cb.h)
@@ -89,6 +89,7 @@ for arch in "${archs[@]}"; do
 		cp "prefix/$prefix_name/lib/$lib" "$staging/lib/"
 	done
 	cp "$toolchain/sysroot/usr/lib/$ndk_triple/libc++_shared.so" "$staging/lib/"
+	python3 scripts/check_elf_imports.py "$staging/lib" "$toolchain" "$prefix_name"
 	for header in "${headers[@]}"; do
 		cp "prefix/$prefix_name/include/mpv/$header" "$staging/include/mpv/"
 	done

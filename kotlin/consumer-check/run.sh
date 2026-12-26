@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # Checks the Kotlin engine as a consumer gets it, before a release: a JVM app and an Android app that depend on the
-# published modules from <repo> alone (dev.edde746 resolves only there) besides Maven Central and Google.
+# published modules from <repo> alone (dev.edde746 resolves only there, but the desktop engine's window host,
+# compose-dcomp, from https://maven.edde746.dev/) besides Maven Central and Google.
 #
 #   - no two modules' Gradle metadata name a file alike: Gradle hands a consumer each file under that name, so two
 #     modules' jars of one name collide in any flat folder (an app's lib/, say);
 #   - jvm/: compiles against the desktop engine, `installDist` lays every runtime jar into one lib/ folder (two jars of
 #     one name fail it) and `run` loads the engine's classes from it;
 #   - android/: compiles against the Android engine and packages an APK (AGP's AAR metadata and duplicate class checks),
-#     which must hold mpv-android's libmpv.so;
+#     which must hold mpv-android's libmpv.so and mpv-subtitle-fonts' fonts;
 #   - apple/ (on a Mac): links macOS (arm64 and x86_64) and iOS simulator programs against the engine API's klibs, and
 #     a macOS framework exporting it, which swift/ is type-checked against (the names Swift code calls).
 #
@@ -45,6 +46,10 @@ apk="$here/android/build/outputs/apk/debug/android-debug.apk"
 entries="$(unzip -Z1 "$apk")"
 for abi in arm64-v8a armeabi-v7a x86 x86_64; do
   grep -qx "lib/$abi/libmpv.so" <<< "$entries" || { echo "$apk has no lib/$abi/libmpv.so" >&2; exit 1; }
+done
+for font in go-noto-current-regular.ttf go-noto-kurrent-hangul.ttf OFL.txt; do
+  grep -qx "assets/mpv-engine/subtitle-fonts/$font" <<< "$entries" ||
+    { echo "$apk has no assets/mpv-engine/subtitle-fonts/$font" >&2; exit 1; }
 done
 if [[ "$(uname -s)" == Darwin ]]; then
   "$kotlin/gradlew" -p "$here/apple" "${args[@]}" linkDebugExecutableMacosArm64 linkDebugExecutableMacosX64 \

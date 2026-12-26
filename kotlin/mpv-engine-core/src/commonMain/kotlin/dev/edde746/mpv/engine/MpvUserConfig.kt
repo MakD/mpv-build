@@ -33,8 +33,12 @@ public class MpvUserConfig private constructor(
     /** The value the config's default section gives [name]; null when it sets none. */
     public operator fun get(name: String): String? = values[name]
 
-    /** Whether the engine's own write of [name] goes: the config doesn't set it, or it is the file's own ([FILE_OWNED]). */
-    public fun appWrites(name: String): Boolean = name !in values || name in FILE_OWNED
+    /**
+     * Whether the engine's own write of [name] goes: the config doesn't set it, nor edits it where it is a list of the
+     * audio's (`af-add`, [AUDIO_LISTS]), or it is the file's own ([FILE_OWNED]).
+     */
+    public fun appWrites(name: String): Boolean =
+        name in FILE_OWNED || name !in values && (name !in AUDIO_LISTS || ACTIONS.none { "$name-$it" in values })
 
     /** [writes] without the names the config keeps ([appWrites]). */
     public fun yielding(writes: Map<String, String>): Map<String, String> = if (values.isEmpty()) writes else writes.filterKeys(::appWrites)
@@ -143,24 +147,25 @@ public class MpvUserConfig private constructor(
         private fun actionBase(name: String): String =
             ACTIONS.firstOrNull { name.endsWith("-$it") && name.length > it.length + 1 }?.let { name.dropLast(it.length + 1) } ?: name
 
+        /** The audio options an engine writes that take mpv's list actions ([ACTIONS]). */
+        private val AUDIO_LISTS = setOf("af", "audio-swresample-o")
+
         /** The list actions mpv takes as an option name's suffix (`m_option.c`'s option types' `actions`). */
         private val ACTIONS = listOf("add", "append", "clr", "del", "pre", "set", "toggle", "remove", "help")
 
         /**
          * The options mpv's built-in profiles set, a profile they apply followed: what `profile=<name>` sets. It is
-         * `etc/builtin.conf` of every platform's mpv as versions.json pins it, with its patch series applied: v0.41.0
-         * (`41f6a645068483470267271e1d09966ca3b9f413`) on apple, android and windows, android's series adding the
-         * libmpv profile's `load-*` options, and `37d7b139af0a00027b46b2435fa7d108014c820f` on linux. A profile's options
-         * are the union over those platforms. `scripts/builtin_profiles.py` checks this table against them (the
-         * Libraries workflow runs it): keep each entry a plain list of names, which the script reads.
+         * `etc/builtin.conf` of the mpv versions.json pins (`37d7b139af0a00027b46b2435fa7d108014c820f`), with each
+         * platform's patch series applied. A profile's options are the union over the platforms.
+         * `scripts/builtin_profiles.py` checks this table against them (the Libraries workflow runs it): keep each entry
+         * a plain list of names, which the script reads.
          */
         private val BUILTIN_PROFILES: Map<String, List<String>> = mapOf(
             "pseudo-gui" to listOf("player-operation-mode"),
             "builtin-pseudo-gui" to listOf("terminal", "force-window", "idle", "screenshot-dir"),
             "libmpv" to listOf(
                 "config", "idle", "terminal", "input-terminal", "osc", "input-default-bindings", "input-vo-keyboard",
-                "input-media-keys", "media-controls", "script-opt", "load-stats-overlay", "load-console",
-                "load-auto-profiles", "load-select", "load-positioning", "load-commands", "load-context-menu",
+                "input-media-keys", "media-controls", "script-opt",
             ),
             "encoding" to listOf(
                 "vo", "ao", "keep-open", "force-window", "gapless-audio", "resume-playback", "load-scripts", "osc", "framedrop",
